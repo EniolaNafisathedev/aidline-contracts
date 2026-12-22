@@ -126,6 +126,30 @@ pub struct Campaign {
     pub last_approval_time: u64,
 }
 
+/// Composable configuration options for [`crate::Aidline::create_campaign_with_options`].
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CampaignOptions {
+    /// Authorized verifiers who can approve milestones for this campaign.
+    pub verifiers: Vec<Address>,
+    /// Minimum number of verifier approvals required to release a milestone.
+    pub threshold: u32,
+    /// Optional split-payout beneficiaries; when empty, `beneficiary` receives 100%.
+    pub beneficiaries: Vec<Beneficiary>,
+    /// Optional per-milestone due dates; when empty, no per-milestone due dates are set.
+    pub due_dates: Vec<u64>,
+    /// Optional stretch milestones appended after the base milestones.
+    pub stretch_milestones: Vec<i128>,
+    /// Optional per-milestone linear vesting durations in days; when empty, payouts are lump sum.
+    pub stream_days: Vec<u32>,
+    /// Optional minimum donation floor (0 = no floor).
+    pub min_donation: i128,
+    /// Minimum gap in seconds between consecutive milestone approvals (0 = no cooldown).
+    pub approval_cooldown: u64,
+    /// Challenge window in seconds before a reached approval pays out (0 = immediate).
+    pub challenge_window: u64,
+}
+
 /// A sponsor matching pool for a specific campaign.
 ///
 /// The sponsor deposits `pool` tokens. For each eligible donation of `d` tokens
@@ -389,4 +413,6 @@ pub enum DataKey {
     TotalRefunded(u64),
     /// Issue #295: incremental per-token escrow obligation counter.
     TokenObligation(Address),
+    /// Cumulative streamed payout already sent to a split beneficiary for a campaign.
+    StreamBeneficiaryPaid(u64, Address),
 }

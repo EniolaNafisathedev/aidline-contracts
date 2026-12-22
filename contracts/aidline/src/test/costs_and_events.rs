@@ -299,10 +299,10 @@ fn test_events_emitted() {
     s.client.migrate();
     assert_event_topic(&s, symbol_short!("migrated"));
 
-    // AdminNominated (`adm_nom`), AdminProposed (`adm_prop`), AdminAccepted (`adm_acc`), AdminChanged (`adm_chng`)
+    // AdminProposed (`adm_prop`), AdminAccepted (`adm_acc`), AdminChanged (`adm_chng`)
     let candidate1 = Address::generate(&s.env);
     s.client.nominate_admin(&candidate1);
-    assert_event_topic(&s, symbol_short!("adm_nom"));
+    assert_event_topic(&s, symbol_short!("adm_prop"));
     let candidate2 = Address::generate(&s.env);
     s.client.propose_admin(&candidate2);
     assert_event_topic(&s, symbol_short!("adm_prop"));
@@ -756,13 +756,13 @@ fn test_event_topic_schema_consistency() {
         next_admin.clone()
     ));
 
-    // AdminNominated & set_admin: (symbol, old, new)
+    // nominate_admin emits AdminProposed & set_admin emits AdminChanged: (symbol, old, new)
     let third_admin = Address::generate(env);
     s.client.nominate_admin(&third_admin);
     assert!(has_topic_3(
         env,
         &s.client.address,
-        symbol_short!("adm_nom"),
+        symbol_short!("adm_prop"),
         next_admin.clone(),
         third_admin.clone()
     ));

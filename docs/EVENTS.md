@@ -26,9 +26,9 @@ All entity-scoped events follow a uniform topic hierarchy:
 | `Refunded` | `refunded` | `(symbol, campaign_id, donor)` | `amount` | `refund` |
 | `VerifierUpdated` | `verifier` | `(symbol, verifier)` | `active` | `add_verifier`, `remove_verifier` |
 | `AdminChanged` | `adm_chng` | `(symbol, old, new)` | `()` (empty) | `set_admin`, `accept_admin` |
-| `AdminProposed` | `adm_prop` | `(symbol, current_admin, pending_admin)` | `()` (empty) | `propose_admin` |
-| `AdminNominated` | `adm_nom` | `(symbol, current_admin, pending_admin)` | `()` (empty) | `nominate_admin` |
+| `AdminProposed` | `adm_prop` | `(symbol, current_admin, pending_admin)` | `()` (empty) | `propose_admin`, `nominate_admin` |
 | `AdminAccepted` | `adm_acc` | `(symbol, old_admin, new_admin)` | `()` (empty) | `accept_admin` |
+| `AdminTransferCancelled` | `adm_canc` | `(symbol, current_admin, pending_admin)` | `()` (empty) | `cancel_admin_transfer` |
 | `SlasherChanged` | `slasher` | `(symbol, old, new)` | `()` (empty) | `set_slasher` |
 | `VerifierReassigned` | `vf_reass` | `(symbol, campaign_id)` | `(old_verifier, new_verifier)` | `reassign_verifier` |
 | `SponsorPoolDeposited` | `sp_depos` | `(symbol, campaign_id, sponsor)` | `(amount, ratio_bps, cap)` | `deposit_sponsor_pool` |
