@@ -220,6 +220,14 @@ pub fn campaign_count(env: &Env) -> u64 {
         .unwrap_or(0)
 }
 
+pub fn is_timelock_enforced(env: &Env) -> bool {
+    env.storage().instance().get(&DataKey::TimelockEnforced).unwrap_or(false)
+}
+
+pub fn set_timelock_enforced(env: &Env, enforced: bool) {
+    env.storage().instance().set(&DataKey::TimelockEnforced, &enforced);
+}
+
 pub fn is_verifier(env: &Env, who: &Address) -> bool {
     let key = DataKey::Verifier(who.clone());
     let registered: Option<bool> = env.storage().persistent().get(&key);
