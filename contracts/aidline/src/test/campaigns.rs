@@ -1119,9 +1119,135 @@ fn archive_campaign_deletes_campaign_pledges_only() {
     s.client.approve_milestone(&id0, &s.proof());
     s.client.approve_milestone(&id0, &s.proof());
     s.client.approve_milestone(&id0, &s.proof());
-    assert_eq!(s.client.get_campaign(&id0).status, CampaignStatus::Completed);
+    assert_eq!(
+        s.client.get_campaign(&id0).status,
+        CampaignStatus::Completed
+    );
 
     s.client.archive_campaign(&id0);
     assert_eq!(s.client.get_pledge(&pledge0), None);
     assert!(s.client.get_pledge(&pledge1).is_some());
+}
+
+#[test]
+fn create_campaign_with_options_combines_multisig_split_due_dates_and_challenge_window() {
+    let s = Setup::new();
+    let v2 = Address::generate(&s.env);
+    let v3 = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &v2);
+    s.client.add_verifier(&s.admin, &v3);
+
+    let b1 = Address::generate(&s.env);
+    let b2 = Address::generate(&s.env);
+    let beneficiaries = vec![
+        &s.env,
+        crate::Beneficiary {
+            to: b1.clone(),
+            bps: 7_000,
+        },
+        crate::Beneficiary {
+            to: b2.clone(),
+            bps: 3_000,
+        },
+    ];
+
+    let now = s.env.ledger().timestamp();
+    let deadline = now + 30 * DAY;
+    let due_dates = vec![&s.env, now + 5 * DAY, now + 10 * DAY];
+    let milestones = vec![&s.env, 400, 600];
+
+    let options = crate::CampaignOptions {
+        verifiers: vec![&s.env, s.verifier.clone(), v2.clone(), v3],
+        threshold: 2,
+        beneficiaries,
+        due_dates: due_dates.clone(),
+        stretch_milestones: soroban_sdk::Vec::new(&s.env),
+        stream_days: soroban_sdk::Vec::new(&s.env),
+        min_donation: 50,
+        approval_cooldown: 0,
+        challenge_window: 2 * DAY,
+    };
+
+    let id = s.client.create_campaign_with_options(
+        &s.creator,
+        &b1,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://composable"),
+        &deadline,
+        &milestones,
+        &options,
+    );
+
+    let c = s.client.get_campaign(&id);
+    assert_eq!(c.threshold, 2);
+    assert_eq!(c.verifiers.len(), 3);
+    assert_eq!(c.beneficiary, b1);
+    assert_eq!(c.min_donation, 50);
+    assert_eq!(s.client.get_beneficiaries(&id).len(), 2);
+    assert_eq!(s.client.milestone_due_dates(&id), due_dates);
+    assert_eq!(s.client.challenge_window(&id), 2 * DAY);
+
+    let donor = s.donor(1_000);
+    assert_eq!(
+        s.client.try_donate(&donor, &id, &20),
+        Err(Ok(Error::BelowMinDonation))
+    );
+    s.client.donate(&donor, &id, &1_000);
+
+    // 1st verifier approval does not reach 2-of-3 threshold yet.
+    assert_eq!(
+        s.client
+            .propose_milestone_approval(&id, &s.verifier, &s.proof()),
+        0
+    );
+    assert!(s.client.pending_approval(&id).is_none());
+
+    // 2nd verifier approval creates a pending challenge-window proposal.
+    assert_eq!(s.client.propose_milestone_approval(&id, &v2, &s.proof()), 0);
+    assert!(s.client.pending_approval(&id).is_some());
+    assert_eq!(s.token.balance(&b1), 0);
+    assert_eq!(s.token.balance(&b2), 0);
+
+    // Finalizing after the challenge window pays split beneficiaries (70% / 30% of 400).
+    s.env.ledger().set_timestamp(now + 2 * DAY);
+    assert_eq!(s.client.finalize_milestone(&id), 400);
+    assert_eq!(s.token.balance(&b1), 280);
+    assert_eq!(s.token.balance(&b2), 120);
+}
+
+#[test]
+fn create_campaign_with_options_atomic_validation_leaves_no_partial_state() {
+    let s = Setup::new();
+    let before_count = s.client.campaign_count();
+    let stats_before = s.client.get_verifier_stats(&s.verifier);
+    let now = s.env.ledger().timestamp();
+
+    let options = crate::CampaignOptions {
+        verifiers: vec![&s.env, s.verifier.clone()],
+        threshold: 1,
+        beneficiaries: soroban_sdk::Vec::new(&s.env),
+        due_dates: vec![&s.env, now + 5 * DAY],
+        stretch_milestones: soroban_sdk::Vec::new(&s.env),
+        stream_days: soroban_sdk::Vec::new(&s.env),
+        min_donation: 0,
+        approval_cooldown: 0,
+        challenge_window: crate::MAX_CHALLENGE_WINDOW + 1,
+    };
+
+    assert_eq!(
+        s.client.try_create_campaign_with_options(
+            &s.creator,
+            &s.beneficiary,
+            &s.token.address,
+            &CampaignKind::Climate,
+            &String::from_str(&s.env, "ipfs://invalid-window"),
+            &(now + 30 * DAY),
+            &vec![&s.env, 500],
+            &options,
+        ),
+        Err(Ok(Error::InvalidChallengeWindow))
+    );
+    assert_eq!(s.client.campaign_count(), before_count);
+    assert_eq!(s.client.get_verifier_stats(&s.verifier), stats_before);
 }

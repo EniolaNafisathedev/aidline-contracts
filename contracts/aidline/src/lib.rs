@@ -38,25 +38,23 @@ use soroban_sdk::{
 pub use errors::Error;
 /// Public domain types and campaign status bitflags for external consumers.
 pub use types::{
-    Beneficiary, BondStatus, Campaign, CampaignKind, CampaignStatus, PendingApproval, Pledge,
-    QueuedAction, RejectionReason, Role, STATUS_FLAG_ACTIVE, STATUS_FLAG_CANCELLED,
-    STATUS_FLAG_COMPLETED, STATUS_FLAG_EXPIRED, SponsorPool, SponsorPoolStatus, Stream,
-    TimelockedAction, VerifierBond, VerifierStats,
+    Beneficiary, BondStatus, Campaign, CampaignKind, CampaignOptions, CampaignStatus,
+    PendingApproval, Pledge, QueuedAction, RejectionReason, Role, STATUS_FLAG_ACTIVE,
+    STATUS_FLAG_CANCELLED, STATUS_FLAG_COMPLETED, STATUS_FLAG_EXPIRED, SponsorPool,
+    SponsorPoolStatus, Stream, TimelockedAction, VerifierBond, VerifierStats,
 };
 
 use events::{
-    ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminNominated,
-    AdminProposed, BeneficiaryPaid, BondRequirementUpdated, BondSlashed, BondWithdrawDelayUpdated,
-    BondWithdrawn, CampaignArchived, CampaignCancelled, CampaignCancelledWithReason,
-    CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused,
-    ContractUnpaused, ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased,
-    MatchingApplied,
-    MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked, MilestoneFinalized,
-    MilestoneProposed, MilestoneRejected, MilestoneReleased, PlatformFeeUpdated, PledgeCancelled,
-    PledgeCreated, PledgePulled, PledgeSettlement, PledgeSkipped, Refunded, RoleGranted,
-    RoleRevoked, SlasherChanged, SponsorPoolDeposited, SponsorPoolReturned, StreamClaimed,
-    TokenAllowlistUpdated, TreasuryUpdated, VerifierBondPosted, VerifierDeregistered,
-    VerifierProfileUpdated, VerifierReassigned, VerifierUpdated,
+    ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminProposed,
+    AdminTransferCancelled, BeneficiaryPaid, BondRequirementUpdated, BondSlashed,
+    BondWithdrawDelayUpdated, BondWithdrawn, CampaignArchived, CampaignCancelled,
+    CampaignCancelledWithReason, CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused, ContractUnpaused,
+    ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased, MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
+    MilestoneFinalized, MilestoneProposed, MilestoneRejected, MilestoneReleased,
+    PlatformFeeUpdated, PledgeCancelled, PledgeCreated, PledgePulled, PledgeSettlement,
+    PledgeSkipped, Refunded, RoleGranted, RoleRevoked, SlasherChanged, SponsorPoolDeposited,
+    SponsorPoolReturned, StreamClaimed, TokenAllowlistUpdated, TreasuryUpdated, VerifierBondPosted,
+    VerifierDeregistered, VerifierProfileUpdated, VerifierReassigned, VerifierUpdated,
 };
 
 const MAX_MILESTONES: u32 = 20;
@@ -316,7 +314,11 @@ impl Aidline {
             return Err(Error::NotVerifier);
         }
         storage::set_verifier_profile(&env, &verifier, &profile_uri);
-        VerifierProfileUpdated { verifier, profile_uri }.publish(&env);
+        VerifierProfileUpdated {
+            verifier,
+            profile_uri,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -338,20 +340,16 @@ impl Aidline {
     /// Only the current admin may call this. The current admin retains full
     /// administrative authority until `candidate` explicitly accepts via
     /// [`accept_admin`]. Calling this again replaces any pending nomination.
-    /// Emits [`AdminNominated`].
+    /// Alias for [`propose_admin`].
+    ///
+    /// Delegates directly to [`propose_admin`] and emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn nominate_admin(env: Env, candidate: Address) {
-        let current_admin = storage::admin(&env)?;
-        current_admin.require_auth();
-        storage::bump_instance(&env);
-        storage::set_pending_admin(&env, &candidate);
-        AdminNominated {
-            current_admin,
-            pending_admin: candidate,
-        }
-        .publish(&env);
+    /// - [`Error::Unauthorized`]: caller is not the current admin, or
+    ///   `candidate` is the contract address itself.
+    /// - [`Error::InvalidAmount`]: `candidate` is already the current admin.
+    pub fn nominate_admin(env: Env, candidate: Address) -> Result<(), Error> {
+        Self::propose_admin(env, candidate)
     }
 
     /// Proposes transferring admin control to `new_admin`.
@@ -361,10 +359,18 @@ impl Aidline {
     /// any existing pending proposal. Emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn propose_admin(env: Env, new_admin: Address) {
+    /// - [`Error::Unauthorized`]: caller is not the current admin, or
+    ///   `new_admin` is the contract address itself.
+    /// - [`Error::InvalidAmount`]: `new_admin` is already the current admin.
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
         let current_admin = storage::admin(&env)?;
         current_admin.require_auth();
+        if new_admin == env.current_contract_address() {
+            return Err(Error::Unauthorized);
+        }
+        if new_admin == current_admin {
+            return Err(Error::InvalidAmount);
+        }
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &new_admin);
         AdminProposed {
@@ -372,6 +378,7 @@ impl Aidline {
             pending_admin: new_admin,
         }
         .publish(&env);
+        Ok(())
     }
 
     /// Finalizes a pending admin transfer.
@@ -400,6 +407,30 @@ impl Aidline {
         AdminChanged {
             old: old_admin,
             new: pending,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
+    /// Cancels a pending admin transfer nomination.
+    ///
+    /// Only the current admin may call this. Clears the pending admin
+    /// nomination and emits [`AdminTransferCancelled`].
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`]: caller is not the current admin.
+    /// - [`Error::NoPendingAdmin`]: no admin transfer proposal is currently pending.
+    pub fn cancel_admin_transfer(env: Env) -> Result<(), Error> {
+        let current_admin = storage::admin(&env)?;
+        current_admin.require_auth();
+        let pending_admin = storage::pending_admin(&env).ok_or(Error::NoPendingAdmin)?;
+        storage::bump_instance(&env);
+        storage::remove_pending_admin(&env);
+
+        AdminTransferCancelled {
+            current_admin,
+            pending_admin,
         }
         .publish(&env);
 
@@ -1037,6 +1068,215 @@ impl Aidline {
 
     // ─── Campaigns ────────────────────────────────────────────────────────────
 
+    /// Creates a new campaign with composable [`CampaignOptions`] and returns its ID.
+    ///
+    /// Allows combining multisig verifiers, split-payout beneficiaries, per-milestone
+    /// due dates, stretch milestones, streaming payouts, minimum donation floor,
+    /// approval cooldown, and challenge window in a single atomic call.
+    ///
+    /// All option validations run before any storage state is mutated.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_campaign_with_options(
+        env: Env,
+        creator: Address,
+        beneficiary: Address,
+        token: Address,
+        kind: CampaignKind,
+        metadata_uri: String,
+        deadline: u64,
+        milestones: Vec<i128>,
+        options: CampaignOptions,
+    ) -> Result<u64, Error> {
+        Self::ensure_current_schema(&env)?;
+        creator.require_auth();
+
+        if storage::is_paused(&env) {
+            return Err(Error::Paused);
+        }
+
+        let contract = env.current_contract_address();
+        let has_split_beneficiaries = !options.beneficiaries.is_empty();
+        let effective_beneficiary = if has_split_beneficiaries {
+            if options.beneficiaries.len() > MAX_BENEFICIARIES {
+                return Err(Error::InvalidBeneficiaries);
+            }
+            let mut total_bps: u32 = 0;
+            for (i, b) in options.beneficiaries.iter().enumerate() {
+                if b.to == contract {
+                    return Err(Error::Unauthorized);
+                }
+                if b.bps == 0 {
+                    return Err(Error::InvalidBeneficiaries);
+                }
+                total_bps = total_bps
+                    .checked_add(b.bps)
+                    .ok_or(Error::InvalidBeneficiaries)?;
+                if options.verifiers.contains(&b.to) {
+                    return Err(Error::ConflictOfInterest);
+                }
+                for earlier in options.beneficiaries.iter().take(i) {
+                    if earlier.to == b.to {
+                        return Err(Error::InvalidBeneficiaries);
+                    }
+                }
+            }
+            if total_bps != MAX_RATIO_BPS {
+                return Err(Error::InvalidBeneficiaries);
+            }
+            options.beneficiaries.get(0).unwrap().to
+        } else {
+            if beneficiary == contract {
+                return Err(Error::Unauthorized);
+            }
+            beneficiary
+        };
+
+        if options.min_donation < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if metadata_uri.is_empty() || metadata_uri.len() > MAX_METADATA_URI_LENGTH {
+            return Err(Error::InvalidMetadataUri);
+        }
+        if options.verifiers.contains(&creator)
+            || options.verifiers.contains(&effective_beneficiary)
+        {
+            return Err(Error::ConflictOfInterest);
+        }
+
+        if !storage::is_token_allowed(&env, &token) {
+            return Err(Error::TokenNotAllowed);
+        }
+
+        if options.verifiers.is_empty()
+            || options.threshold == 0
+            || options.threshold > options.verifiers.len()
+        {
+            return Err(Error::InvalidThreshold);
+        }
+
+        let mut seen = Vec::new(&env);
+        for v in options.verifiers.iter() {
+            if seen.contains(&v) {
+                return Err(Error::DuplicateVerifier);
+            }
+            if v == contract || !storage::is_verifier(&env, &v) {
+                return Err(Error::NotVerifier);
+            }
+            seen.push_back(v);
+        }
+
+        if deadline <= env.ledger().timestamp() {
+            return Err(Error::DeadlineInPast);
+        }
+
+        Self::validate_milestones(&milestones)?;
+        let has_stretch = !options.stretch_milestones.is_empty();
+        let all_milestones = if has_stretch {
+            let mut combined = milestones;
+            for amount in options.stretch_milestones.iter() {
+                combined.push_back(amount);
+            }
+            combined
+        } else {
+            milestones
+        };
+        let goal = Self::validate_milestones(&all_milestones)?;
+
+        if !options.due_dates.is_empty() {
+            if options.due_dates.len() != all_milestones.len() {
+                return Err(Error::InvalidMilestones);
+            }
+            Self::validate_milestone_due_dates(&env, deadline, &options.due_dates)?;
+        }
+
+        if !options.stream_days.is_empty() && options.stream_days.len() != all_milestones.len() {
+            return Err(Error::InvalidStream);
+        }
+
+        if options.challenge_window > MAX_CHALLENGE_WINDOW {
+            return Err(Error::InvalidChallengeWindow);
+        }
+
+        // All validations passed; mutate storage atomically.
+        storage::bump_instance(&env);
+        let id = storage::next_campaign_id(&env);
+        let primary_verifier = options.verifiers.get(0).unwrap();
+        let campaign = Campaign {
+            id,
+            creator: creator.clone(),
+            beneficiary: effective_beneficiary,
+            verifier: primary_verifier,
+            token,
+            kind,
+            metadata_uri,
+            goal,
+            deadline,
+            milestones: all_milestones,
+            milestones_released: 0,
+            raised: 0,
+            released: 0,
+            status: CampaignStatus::Active,
+            emergency_advance: 0,
+            verifiers: options.verifiers,
+            threshold: options.threshold,
+            deadline_extended: false,
+            min_donation: options.min_donation,
+            verifier_reassignments: 0,
+            approval_cooldown: options.approval_cooldown,
+            last_approval_time: 0,
+        };
+        storage::create_campaign(&env, &campaign);
+        storage::set_campaign_start(&env, id, env.ledger().timestamp());
+        if options.beneficiaries.len() > 1 {
+            storage::set_beneficiaries(&env, id, &options.beneficiaries);
+        }
+        if !options.due_dates.is_empty() {
+            storage::set_milestone_due_dates(&env, id, &options.due_dates, deadline);
+        }
+        if has_stretch {
+            storage::set_stretch_count(&env, id, options.stretch_milestones.len());
+        }
+        if options.stream_days.iter().any(|days| days > 0) {
+            storage::set_milestone_stream_days(&env, id, &options.stream_days);
+        }
+        if options.challenge_window > 0 {
+            storage::set_challenge_window(&env, id, options.challenge_window);
+        }
+        Self::open_verifier_assignments(&env, &campaign.verifiers);
+        Self::bump_all_verifiers(&env, &campaign.verifiers, |s| s.campaigns_assigned += 1);
+
+        CampaignCreated {
+            campaign_id: id,
+            creator,
+            beneficiary: campaign.beneficiary,
+            verifier: campaign.verifier,
+            kind,
+            goal,
+            deadline,
+            min_donation: options.min_donation,
+        }
+        .publish(&env);
+        Ok(id)
+    }
+
+    fn default_campaign_options(
+        env: &Env,
+        verifiers: Vec<Address>,
+        threshold: u32,
+    ) -> CampaignOptions {
+        CampaignOptions {
+            verifiers,
+            threshold,
+            beneficiaries: Vec::new(env),
+            due_dates: Vec::new(env),
+            stretch_milestones: Vec::new(env),
+            stream_days: Vec::new(env),
+            min_donation: 0,
+            approval_cooldown: 0,
+            challenge_window: 0,
+        }
+    }
+
     /// Creates a new campaign and returns its ID.
     ///
     /// `creator` must authorise the call. `verifier` must be a registered
@@ -1072,19 +1312,17 @@ impl Aidline {
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
         verifiers.push_back(verifier);
-        Self::create_multisig_campaign_inner(
+        let options = Self::default_campaign_options(&env, verifiers, 1);
+        Self::create_campaign_with_options(
             env,
             creator,
             beneficiary,
-            verifiers,
-            1,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-            0,
-            0,
+            options,
         )
     }
 
@@ -1111,19 +1349,18 @@ impl Aidline {
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
         verifiers.push_back(verifier);
-        Self::create_multisig_campaign_inner(
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.min_donation = min_donation;
+        Self::create_campaign_with_options(
             env,
             creator,
             beneficiary,
-            verifiers,
-            1,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-            min_donation,
-            0,
+            options,
         )
     }
 
@@ -1148,19 +1385,18 @@ impl Aidline {
     ) -> Result<u64, Error> {
         let mut verifiers = Vec::new(&env);
         verifiers.push_back(verifier);
-        Self::create_multisig_campaign_inner(
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.approval_cooldown = approval_cooldown;
+        Self::create_campaign_with_options(
             env,
             creator,
             beneficiary,
-            verifiers,
-            1,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-            0,
-            approval_cooldown,
+            options,
         )
     }
 
@@ -1189,126 +1425,18 @@ impl Aidline {
         deadline: u64,
         milestones: Vec<i128>,
     ) -> Result<u64, Error> {
-        Self::create_multisig_campaign_inner(
+        let options = Self::default_campaign_options(&env, verifiers, threshold);
+        Self::create_campaign_with_options(
             env,
             creator,
             beneficiary,
-            verifiers,
-            threshold,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-            0,
-            0,
+            options,
         )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn create_multisig_campaign_inner(
-        env: Env,
-        creator: Address,
-        beneficiary: Address,
-        verifiers: Vec<Address>,
-        threshold: u32,
-        token: Address,
-        kind: CampaignKind,
-        metadata_uri: String,
-        deadline: u64,
-        milestones: Vec<i128>,
-        min_donation: i128,
-        approval_cooldown: u64,
-    ) -> Result<u64, Error> {
-        Self::ensure_current_schema(&env)?;
-        creator.require_auth();
-        storage::bump_instance(&env);
-
-        let contract = env.current_contract_address();
-        if beneficiary == contract {
-            return Err(Error::Unauthorized);
-        }
-        if min_donation < 0 {
-            return Err(Error::InvalidAmount);
-        }
-        if metadata_uri.is_empty() || metadata_uri.len() > MAX_METADATA_URI_LENGTH {
-            return Err(Error::InvalidMetadataUri);
-        }
-        if verifiers.contains(&creator) || verifiers.contains(&beneficiary) {
-            return Err(Error::ConflictOfInterest);
-        }
-
-        if storage::is_paused(&env) {
-            return Err(Error::Paused);
-        }
-
-        if !storage::is_token_allowed(&env, &token) {
-            return Err(Error::TokenNotAllowed);
-        }
-
-        if verifiers.is_empty() || threshold == 0 || threshold > verifiers.len() {
-            return Err(Error::InvalidThreshold);
-        }
-
-        let mut seen = Vec::new(&env);
-        for v in verifiers.iter() {
-            if seen.contains(&v) {
-                return Err(Error::DuplicateVerifier);
-            }
-            if v == contract || !storage::is_verifier(&env, &v) {
-                return Err(Error::NotVerifier);
-            }
-            seen.push_back(v);
-        }
-
-        if deadline <= env.ledger().timestamp() {
-            return Err(Error::DeadlineInPast);
-        }
-        let goal = Self::validate_milestones(&milestones)?;
-
-        let id = storage::next_campaign_id(&env);
-        let primary_verifier = verifiers.get(0).unwrap();
-        let campaign = Campaign {
-            id,
-            creator: creator.clone(),
-            beneficiary,
-            verifier: primary_verifier,
-            token,
-            kind,
-            metadata_uri,
-            goal,
-            deadline,
-            milestones,
-            milestones_released: 0,
-            raised: 0,
-            released: 0,
-            status: CampaignStatus::Active,
-            emergency_advance: 0,
-            verifiers,
-            threshold,
-            deadline_extended: false,
-            min_donation,
-            verifier_reassignments: 0,
-            approval_cooldown,
-            last_approval_time: 0,
-        };
-        storage::create_campaign(&env, &campaign);
-        storage::set_campaign_start(&env, id, env.ledger().timestamp());
-        Self::open_verifier_assignments(&env, &campaign.verifiers);
-        Self::bump_all_verifiers(&env, &campaign.verifiers, |s| s.campaigns_assigned += 1);
-
-        CampaignCreated {
-            campaign_id: id,
-            creator,
-            beneficiary: campaign.beneficiary,
-            verifier: campaign.verifier,
-            kind,
-            goal,
-            deadline,
-            min_donation,
-        }
-        .publish(&env);
-        Ok(id)
     }
 
     /// Creates a campaign with per-milestone due dates.
@@ -1333,22 +1461,21 @@ impl Aidline {
         if milestone_due_dates.len() != milestones.len() {
             return Err(Error::InvalidMilestones);
         }
-        Self::validate_milestones(&milestones)?;
-        Self::validate_milestone_due_dates(&env, deadline, &milestone_due_dates)?;
-
-        let id = Self::create_campaign(
-            env.clone(),
+        let mut verifiers = Vec::new(&env);
+        verifiers.push_back(verifier);
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.due_dates = milestone_due_dates;
+        Self::create_campaign_with_options(
+            env,
             creator,
             beneficiary,
-            verifier,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-        )?;
-        storage::set_milestone_due_dates(&env, id, &milestone_due_dates, deadline);
-        Ok(id)
+            options,
+        )
     }
 
     /// Creates a campaign whose payouts are split across several beneficiaries
@@ -1379,50 +1506,25 @@ impl Aidline {
         deadline: u64,
         milestones: Vec<i128>,
     ) -> Result<u64, Error> {
-        if beneficiaries.is_empty() || beneficiaries.len() > MAX_BENEFICIARIES {
+        if beneficiaries.is_empty() {
             return Err(Error::InvalidBeneficiaries);
         }
-        let contract = env.current_contract_address();
-        let mut total_bps: u32 = 0;
-        for (i, b) in beneficiaries.iter().enumerate() {
-            if b.to == contract {
-                return Err(Error::Unauthorized);
-            }
-            if b.bps == 0 {
-                return Err(Error::InvalidBeneficiaries);
-            }
-            total_bps = total_bps
-                .checked_add(b.bps)
-                .ok_or(Error::InvalidBeneficiaries)?;
-            if b.to == verifier {
-                return Err(Error::ConflictOfInterest);
-            }
-            for earlier in beneficiaries.iter().take(i) {
-                if earlier.to == b.to {
-                    return Err(Error::InvalidBeneficiaries);
-                }
-            }
-        }
-        if total_bps != MAX_RATIO_BPS {
-            return Err(Error::InvalidBeneficiaries);
-        }
-
         let primary = beneficiaries.get(0).unwrap().to;
-        let id = Self::create_campaign(
-            env.clone(),
+        let mut verifiers = Vec::new(&env);
+        verifiers.push_back(verifier);
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.beneficiaries = beneficiaries;
+        Self::create_campaign_with_options(
+            env,
             creator,
             primary,
-            verifier,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-        )?;
-        if beneficiaries.len() > 1 {
-            storage::set_beneficiaries(&env, id, &beneficiaries);
-        }
-        Ok(id)
+            options,
+        )
     }
 
     /// Returns the beneficiaries of `campaign_id`: the split list, or the single
@@ -1468,26 +1570,21 @@ impl Aidline {
         milestones: Vec<i128>,
         stretch_milestones: Vec<i128>,
     ) -> Result<u64, Error> {
-        let mut all_milestones = milestones;
-        for amount in stretch_milestones.iter() {
-            all_milestones.push_back(amount);
-        }
-
-        let id = Self::create_campaign(
-            env.clone(),
+        let mut verifiers = Vec::new(&env);
+        verifiers.push_back(verifier);
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.stretch_milestones = stretch_milestones;
+        Self::create_campaign_with_options(
+            env,
             creator,
             beneficiary,
-            verifier,
             token,
             kind,
             metadata_uri,
             deadline,
-            all_milestones,
-        )?;
-        if !stretch_milestones.is_empty() {
-            storage::set_stretch_count(&env, id, stretch_milestones.len());
-        }
-        Ok(id)
+            milestones,
+            options,
+        )
     }
 
     /// Returns how many of `campaign_id`'s trailing milestones are stretch milestones.
@@ -1520,24 +1617,21 @@ impl Aidline {
         milestones: Vec<i128>,
         challenge_window: u64,
     ) -> Result<u64, Error> {
-        if challenge_window > MAX_CHALLENGE_WINDOW {
-            return Err(Error::InvalidChallengeWindow);
-        }
-        let id = Self::create_campaign(
-            env.clone(),
+        let mut verifiers = Vec::new(&env);
+        verifiers.push_back(verifier);
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.challenge_window = challenge_window;
+        Self::create_campaign_with_options(
+            env,
             creator,
             beneficiary,
-            verifier,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-        )?;
-        if challenge_window > 0 {
-            storage::set_challenge_window(&env, id, challenge_window);
-        }
-        Ok(id)
+            options,
+        )
     }
 
     /// Proposes the next milestone's approval on a campaign with a challenge
@@ -2283,21 +2377,21 @@ impl Aidline {
         if stream_days.len() != milestones.len() {
             return Err(Error::InvalidStream);
         }
-        let id = Self::create_campaign(
-            env.clone(),
+        let mut verifiers = Vec::new(&env);
+        verifiers.push_back(verifier);
+        let mut options = Self::default_campaign_options(&env, verifiers, 1);
+        options.stream_days = stream_days;
+        Self::create_campaign_with_options(
+            env,
             creator,
             beneficiary,
-            verifier,
             token,
             kind,
             metadata_uri,
             deadline,
             milestones,
-        )?;
-        if stream_days.iter().any(|days| days > 0) {
-            storage::set_milestone_stream_days(&env, id, &stream_days);
-        }
-        Ok(id)
+            options,
+        )
     }
 
     /// Pays the beneficiary everything that has vested from the campaign's
@@ -2820,8 +2914,7 @@ impl Aidline {
             0
         };
         let remaining = milestone_amount.saturating_sub(already_paid);
-        let total_pledged_pulled =
-            Self::pull_pledges(env, campaign_id, remaining, &mut campaign);
+        let total_pledged_pulled = Self::pull_pledges(env, campaign_id, remaining, &mut campaign);
 
         PledgeSettlement {
             campaign_id,
@@ -3310,7 +3403,12 @@ impl Aidline {
         // stale sign-off behind. Completed milestones keep their history.
         let current_milestone = campaign.milestones_released;
         storage::save_milestone_approvals(&env, campaign_id, current_milestone, &Vec::new(&env));
-        storage::save_milestone_approval_proofs(&env, campaign_id, current_milestone, &Vec::new(&env));
+        storage::save_milestone_approval_proofs(
+            &env,
+            campaign_id,
+            current_milestone,
+            &Vec::new(&env),
+        );
         storage::save_campaign(&env, &campaign);
         Self::open_verifier_assignments(&env, &campaign.verifiers);
         // Only the new verifier is assigned now; the old one keeps the record
@@ -3415,11 +3513,7 @@ impl Aidline {
     /// slasher. The action can be executed by anyone once
     /// [`TIMELOCK_DELAY`] seconds have passed, and stays executable for
     /// [`TIMELOCK_GRACE_PERIOD`] seconds after that. Emits [`ActionQueued`].
-    pub fn queue_action(
-        env: Env,
-        caller: Address,
-        action: TimelockedAction,
-    ) -> Result<u64, Error> {
+    pub fn queue_action(env: Env, caller: Address, action: TimelockedAction) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
         caller.require_auth();
         // #339: authorize the same principals the direct paths use — the
@@ -3445,7 +3539,7 @@ impl Aidline {
         ActionQueued { action_id, eta }.publish(&env);
         Ok(action_id)
     }
-        /// Cancels a queued action before it is executed.
+    /// Cancels a queued action before it is executed.
     ///
     /// Only the admin may call this. Emits [`ActionCancelled`].
     ///
@@ -3588,10 +3682,7 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::CampaignNotFound`]: no campaign with `campaign_id` exists.
-    pub fn get_campaign_milestones(
-        env: Env,
-        campaign_id: u64,
-    ) -> Result<(Vec<i128>, u32), Error> {
+    pub fn get_campaign_milestones(env: Env, campaign_id: u64) -> Result<(Vec<i128>, u32), Error> {
         let campaign = storage::campaign(&env, campaign_id)?;
         Ok((campaign.milestones, campaign.milestones_released))
     }

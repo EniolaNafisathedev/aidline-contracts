@@ -133,15 +133,6 @@ pub struct AdminProposed {
     pub pending_admin: Address,
 }
 
-/// Emitted when the current admin nominates a candidate for two-step admin transfer.
-#[contractevent(topics = ["adm_nom"], data_format = "single-value")]
-pub struct AdminNominated {
-    #[topic]
-    pub current_admin: Address,
-    #[topic]
-    pub pending_admin: Address,
-}
-
 /// Emitted when the pending admin accepts the transfer.
 #[contractevent(topics = ["adm_acc"], data_format = "single-value")]
 pub struct AdminAccepted {
@@ -149,6 +140,15 @@ pub struct AdminAccepted {
     pub old_admin: Address,
     #[topic]
     pub new_admin: Address,
+}
+
+/// Emitted when the current admin cancels a pending admin transfer.
+#[contractevent(topics = ["adm_canc"], data_format = "single-value")]
+pub struct AdminTransferCancelled {
+    #[topic]
+    pub current_admin: Address,
+    #[topic]
+    pub pending_admin: Address,
 }
 
 // ─── Issue #4: Verifier reassignment event ────────────────────────────────────

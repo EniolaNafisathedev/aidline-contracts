@@ -192,8 +192,8 @@ All entity-scoped events use a standardized topic layout: `(action_symbol, prima
 | `VerifierProfileUpdated` | `vf_prof` | `verifier` | — | `profile_uri` |
 | `AdminChanged` | `adm_chng` | `old` | `new` | none |
 | `AdminProposed` | `adm_prop` | `current_admin` | `pending_admin` | none |
-| `AdminNominated` | `adm_nom` | `current_admin` | `pending_admin` | none |
 | `AdminAccepted` | `adm_acc` | `old_admin` | `new_admin` | none |
+| `AdminTransferCancelled` | `adm_canc` | `current_admin` | `pending_admin` | none |
 | `SlasherChanged` | `slasher` | `old` | `new` | none |
 | `RoleGranted` | `role_grnt` | `account` | `role` | none |
 | `RoleRevoked` | `role_rvk` | `account` | `role` | none |
