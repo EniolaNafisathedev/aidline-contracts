@@ -405,4 +405,6 @@ pub enum DataKey {
     TotalRefunded(u64),
     /// Issue #295: incremental per-token escrow obligation counter.
     TokenObligation(Address),
+    /// Cumulative streamed payout already sent to a split beneficiary for a campaign.
+    StreamBeneficiaryPaid(u64, Address),
 }

@@ -766,6 +766,30 @@ pub fn save_stream(env: &Env, campaign_id: u64, milestone_index: u32, stream: &S
     bump(env, &key);
 }
 
+pub fn stream_beneficiary_paid(env: &Env, campaign_id: u64, beneficiary: &Address) -> i128 {
+    let key = DataKey::StreamBeneficiaryPaid(campaign_id, beneficiary.clone());
+    let paid: Option<i128> = env.storage().persistent().get(&key);
+    if paid.is_some_and(|p| p > 0) {
+        bump(env, &key);
+    }
+    paid.unwrap_or(0)
+}
+
+pub fn set_stream_beneficiary_paid(
+    env: &Env,
+    campaign_id: u64,
+    beneficiary: &Address,
+    amount: i128,
+) {
+    let key = DataKey::StreamBeneficiaryPaid(campaign_id, beneficiary.clone());
+    if amount <= 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
+        bump(env, &key);
+    }
+}
+
 pub fn campaign_start(env: &Env, campaign_id: u64) -> u64 {
     let key = DataKey::CampaignStart(campaign_id);
     let start: Option<u64> = env.storage().persistent().get(&key);
@@ -929,6 +953,12 @@ pub fn remove_campaign_state(env: &Env, campaign: &Campaign) {
 
     for pledge_id in pledge_ids.iter() {
         persistent.remove(&DataKey::Pledge(pledge_id));
+    }
+
+    if let Some(list) = beneficiaries(env, id) {
+        for b in list.iter() {
+            persistent.remove(&DataKey::StreamBeneficiaryPaid(id, b.to));
+        }
     }
 
     for index in 0..campaign.milestones.len() {

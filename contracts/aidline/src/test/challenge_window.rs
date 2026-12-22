@@ -328,3 +328,20 @@ fn reassign_verifier_clears_partial_approvals_and_proofs_for_current_milestone()
     assert!(proofs_cleared);
     assert!(s.client.pending_approval(&id).is_none());
 }
+
+#[test]
+fn emergency_fast_track_is_rejected_when_challenge_window_is_configured() {
+    let s = Setup::new();
+    let id = funded(&s, 7 * DAY);
+
+    assert_eq!(
+        s.client.try_emergency_fast_track(&id),
+        Err(Ok(Error::NotEmergencyCampaign))
+    );
+    assert_eq!(s.token.balance(&s.beneficiary), 0);
+
+    // Standard Emergency campaigns with challenge_window == 0 still allow fast track.
+    let no_window_id = funded(&s, 0);
+    assert_eq!(s.client.emergency_fast_track(&no_window_id), 200);
+    assert_eq!(s.token.balance(&s.beneficiary), 200);
+}

@@ -525,3 +525,74 @@ fn create_campaign_with_due_dates_validates_by_reference_and_meters_cleanly() {
         );
     }
 }
+
+#[test]
+fn overdue_auto_cancel_attributes_cancellation_to_contract_address() {
+    use soroban_sdk::{Symbol, TryFromVal, Val, symbol_short, xdr::ContractEventBody};
+
+    let s = Setup::new();
+    let now = s.env.ledger().timestamp();
+    let deadline = now + 30 * DAY;
+    let due_dates = vec![&s.env, now + 5 * DAY, now + 10 * DAY];
+    let milestones = vec![&s.env, 300, 700];
+
+    let has_cancelled_event = |campaign_id: u64, expected_caller: &Address, expected_unreleased: i128| {
+        let events = s.env.events().all().filter_by_contract(&s.client.address);
+        events.events().iter().any(|ev| {
+            let ContractEventBody::V0(body) = &ev.body;
+            if body.topics.len() != 2 {
+                return false;
+            }
+            let topic0 = Symbol::try_from_val(&s.env, &body.topics[0]);
+            let topic1 = Val::try_from_val(&s.env, &body.topics[1])
+                .ok()
+                .and_then(|v| u64::try_from_val(&s.env, &v).ok());
+            let data = Val::try_from_val(&s.env, &body.data)
+                .ok()
+                .and_then(|v| <(Address, i128)>::try_from_val(&s.env, &v).ok());
+            topic0 == Ok(symbol_short!("canceled"))
+                && topic1 == Some(campaign_id)
+                && data == Some((expected_caller.clone(), expected_unreleased))
+        })
+    };
+
+    // Trigger via keeper refund_for.
+    let id_for = s.client.create_campaign_with_due_dates(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &String::from_str(&s.env, "ipfs://overdue-cancel-for"),
+        &deadline,
+        &milestones,
+        &due_dates,
+    );
+    let donor_a = s.donor(500);
+    s.client.donate(&donor_a, &id_for, &500);
+
+    // Trigger via donor refund on a second campaign.
+    let id_direct = s.client.create_campaign_with_due_dates(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Climate,
+        &String::from_str(&s.env, "ipfs://overdue-cancel-direct"),
+        &deadline,
+        &milestones,
+        &due_dates,
+    );
+    let donor_b = s.donor(500);
+    s.client.donate(&donor_b, &id_direct, &500);
+
+    s.env.ledger().set_timestamp(now + 6 * DAY);
+
+    assert_eq!(s.client.refund_for(&donor_a, &id_for), 500);
+    assert!(has_cancelled_event(id_for, &s.client.address, 500));
+    assert!(!has_cancelled_event(id_for, &donor_a, 500));
+
+    assert_eq!(s.client.refund(&donor_b, &id_direct), 500);
+    assert!(has_cancelled_event(id_direct, &s.client.address, 500));
+    assert!(!has_cancelled_event(id_direct, &donor_b, 500));
+}

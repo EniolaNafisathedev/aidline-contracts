@@ -2397,8 +2397,9 @@ impl Aidline {
     /// Pays the beneficiary everything that has vested from the campaign's
     /// streamed milestones and not yet been claimed, and returns the amount.
     ///
-    /// Only the beneficiary may call this, and can do so as often as they like.
-    /// Emits [`StreamClaimed`].
+    /// Only the primary beneficiary may call this, and can do so as often as they
+    /// like. For split-payout campaigns where any listed beneficiary may trigger
+    /// the claim, use [`claim_streamed_for`]. Emits [`StreamClaimed`].
     ///
     /// # Errors
     /// - [`Error::CampaignNotFound`]: no campaign with `campaign_id` exists.
@@ -2409,33 +2410,66 @@ impl Aidline {
         Self::ensure_current_schema(&env)?;
         let campaign = storage::campaign(&env, campaign_id)?;
         campaign.beneficiary.require_auth();
-        if storage::is_paused(&env) {
+        Self::claim_streamed_inner(&env, &campaign)
+    }
+
+    /// Pays the campaign's beneficiaries everything that has vested from its
+    /// streamed milestones and not yet been claimed, triggered by any listed
+    /// beneficiary `caller`, and returns the amount.
+    ///
+    /// Emits [`StreamClaimed`].
+    ///
+    /// # Errors
+    /// - [`Error::CampaignNotFound`]: no campaign with `campaign_id` exists.
+    /// - [`Error::Unauthorized`]: `caller` is not a beneficiary of `campaign_id`.
+    /// - [`Error::NothingToClaim`]: nothing has vested since the last claim.
+    /// - [`Error::TokenTransferFailed`]: transferring vested tokens to a
+    ///   beneficiary failed (e.g. asset contract restrictions).
+    pub fn claim_streamed_for(env: Env, caller: Address, campaign_id: u64) -> Result<i128, Error> {
+        Self::ensure_current_schema(&env)?;
+        caller.require_auth();
+        let campaign = storage::campaign(&env, campaign_id)?;
+        let is_beneficiary = match storage::beneficiaries(&env, campaign_id) {
+            Some(list) => list.iter().any(|b| b.to == caller),
+            None => caller == campaign.beneficiary,
+        };
+        if !is_beneficiary {
+            return Err(Error::Unauthorized);
+        }
+        Self::claim_streamed_inner(&env, &campaign)
+    }
+
+    fn claim_streamed_inner(env: &Env, campaign: &Campaign) -> Result<i128, Error> {
+        if storage::is_paused(env) {
             return Err(Error::Paused);
         }
-        let obligation_before = Self::campaign_obligation(&env, &campaign);
+        let campaign_id = campaign.id;
+        let obligation_before = Self::campaign_obligation(env, campaign);
 
         let mut claimable: i128 = 0;
+        let mut total_claimed: i128 = 0;
         for index in 0..campaign.milestones_released {
-            if let Some(mut stream) = storage::stream(&env, campaign_id, index) {
-                let due = Self::vested(&env, &stream) - stream.claimed;
+            if let Some(mut stream) = storage::stream(env, campaign_id, index) {
+                let due = Self::vested(env, &stream) - stream.claimed;
                 if due > 0 {
                     stream.claimed += due;
-                    storage::save_stream(&env, campaign_id, index, &stream);
+                    storage::save_stream(env, campaign_id, index, &stream);
                     claimable += due;
                 }
+                total_claimed += stream.claimed;
             }
         }
         if claimable <= 0 {
             return Err(Error::NothingToClaim);
         }
 
-        Self::pay_beneficiaries(&env, &campaign, claimable)?;
-        Self::sync_token_obligation(&env, &campaign, obligation_before);
+        Self::pay_streamed_beneficiaries(env, campaign, claimable, total_claimed)?;
+        Self::sync_token_obligation(env, campaign, obligation_before);
         StreamClaimed {
             campaign_id,
             amount: claimable,
         }
-        .publish(&env);
+        .publish(env);
         Ok(claimable)
     }
 
@@ -2579,7 +2613,8 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::CampaignNotFound`]: no campaign with `campaign_id` exists.
-    /// - [`Error::NotEmergencyCampaign`]: campaign `kind` is not `Emergency`.
+    /// - [`Error::NotEmergencyCampaign`]: campaign `kind` is not `Emergency`,
+    ///   or the campaign has a non-zero challenge window.
     /// - [`Error::NotVerifier`]: the campaign's verifier is no longer
     ///   registered.
     /// - [`Error::CampaignNotActive`] / [`Error::CampaignExpired`]: campaign
@@ -2599,8 +2634,10 @@ impl Aidline {
             return Err(Error::Paused);
         }
 
-        // Only Emergency campaigns may use the fast track.
-        if campaign.kind != CampaignKind::Emergency {
+        // Only Emergency campaigns without a challenge window may use the fast track.
+        if campaign.kind != CampaignKind::Emergency
+            || storage::challenge_window(&env, campaign_id) > 0
+        {
             return Err(Error::NotEmergencyCampaign);
         }
         if !storage::is_verifier(&env, &campaign.verifier) {
@@ -3221,7 +3258,7 @@ impl Aidline {
             if !Self::is_overdue(env, &campaign) {
                 return Err(Error::RefundNotAvailable);
             }
-            Self::cancel_campaign_state(env, &mut campaign, Some(donor));
+            Self::cancel_campaign_state(env, &mut campaign, Some(&env.current_contract_address()));
         } else if expired && Self::settle_streams(env, &mut campaign) {
             // A campaign that expired was never cancelled, so its streams are
             // settled the first time a refund is taken (Issue #117). Every
@@ -4220,6 +4257,62 @@ impl Aidline {
                     campaign_id: campaign.id,
                     recipient: b.to,
                     amount: share,
+                }
+                .publish(env);
+            }
+        }
+        Ok(())
+    }
+
+    /// Splits a streamed claim across split-payout beneficiaries using cumulative
+    /// targets (`total_claimed * bps / 10_000 - already_paid`) so repeated
+    /// micro-claims cannot skew rounding dust to the first beneficiary.
+    fn pay_streamed_beneficiaries(
+        env: &Env,
+        campaign: &Campaign,
+        claimable: i128,
+        total_claimed: i128,
+    ) -> Result<(), Error> {
+        if claimable <= 0 {
+            return Ok(());
+        }
+        let from = env.current_contract_address();
+        let Some(list) = storage::beneficiaries(env, campaign.id) else {
+            return Self::transfer_if_positive(
+                env,
+                &campaign.token,
+                &from,
+                &campaign.beneficiary,
+                claimable,
+            );
+        };
+
+        let mut payouts: Vec<i128> = Vec::new(env);
+        let mut already_paid_list: Vec<i128> = Vec::new(env);
+        let mut remaining = claimable;
+        for b in list.iter() {
+            let already_paid = storage::stream_beneficiary_paid(env, campaign.id, &b.to);
+            let target = total_claimed * (b.bps as i128) / MAX_RATIO_BPS as i128;
+            let owed = (target - already_paid).max(0);
+            let pay = owed.min(remaining);
+            remaining -= pay;
+            payouts.push_back(pay);
+            already_paid_list.push_back(already_paid);
+        }
+        for (i, b) in list.iter().enumerate() {
+            let idx = i as u32;
+            let mut pay = payouts.get(idx).unwrap();
+            if i == 0 && remaining > 0 {
+                pay += remaining;
+            }
+            if pay > 0 {
+                let new_paid = already_paid_list.get(idx).unwrap() + pay;
+                storage::set_stream_beneficiary_paid(env, campaign.id, &b.to, new_paid);
+                Self::safe_transfer(env, &campaign.token, &from, &b.to, pay)?;
+                BeneficiaryPaid {
+                    campaign_id: campaign.id,
+                    recipient: b.to,
+                    amount: pay,
                 }
                 .publish(env);
             }
