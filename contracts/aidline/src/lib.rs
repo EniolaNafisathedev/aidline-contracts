@@ -50,13 +50,12 @@ use events::{
     BondWithdrawn, CampaignArchived, CampaignCancelled, CampaignCancelledWithReason,
     CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused,
     ContractUnpaused, ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased,
-    MatchingApplied,
-    MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked, MilestoneFinalized,
-    MilestoneProposed, MilestoneRejected, MilestoneReleased, PlatformFeeUpdated, PledgeCancelled,
-    PledgeCreated, PledgePulled, PledgeSettlement, PledgeSkipped, Refunded, RoleGranted,
-    RoleRevoked, SlasherChanged, SponsorPoolDeposited, SponsorPoolReturned, StreamClaimed,
-    TokenAllowlistUpdated, TreasuryUpdated, VerifierBondPosted, VerifierDeregistered,
-    VerifierProfileUpdated, VerifierReassigned, VerifierUpdated,
+    MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
+    MilestoneFinalized, MilestoneProposed, MilestoneRejected, MilestoneReleased,
+    PlatformFeeUpdated, PledgeCancelled, PledgeCreated, PledgePulled, PledgeSettlement,
+    PledgeSkipped, Refunded, RoleGranted, RoleRevoked, SlasherChanged, SponsorPoolDeposited,
+    SponsorPoolReturned, StreamClaimed, TokenAllowlistUpdated, TreasuryUpdated, VerifierBondPosted,
+    VerifierDeregistered, VerifierProfileUpdated, VerifierReassigned, VerifierUpdated,
 };
 
 const MAX_MILESTONES: u32 = 20;
@@ -213,6 +212,10 @@ impl Aidline {
     /// - [`Error::Unauthorized`]: `caller` lacks admin or
     ///   [`Role::VerifierManager`] authorization, or `verifier` is the
     ///   contract address itself.
+    /// - [`Error::BondNotWithdrawable`]: `verifier` has a bond in
+    ///   [`BondStatus::PendingWithdrawal`]; they must finish withdrawing it or
+    ///   re-bond through [`register_with_bond`] instead of bypassing bond
+    ///   custody (#337).
     pub fn add_verifier(env: Env, caller: Address, verifier: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         caller.require_auth();
@@ -220,6 +223,14 @@ impl Aidline {
         storage::bump_instance(&env);
         if verifier == env.current_contract_address() {
             return Err(Error::Unauthorized);
+        }
+        // #337: re-adding a deregistered verifier whose bond is still in
+        // PendingWithdrawal would make them active again while their collateral
+        // stays withdrawable.
+        if let Some(bond) = storage::verifier_bond(&env, &verifier)
+            && bond.status == BondStatus::PendingWithdrawal
+        {
+            return Err(Error::BondNotWithdrawable);
         }
         storage::set_verifier(&env, &verifier, true);
         VerifierUpdated {
@@ -316,13 +327,31 @@ impl Aidline {
             return Err(Error::NotVerifier);
         }
         storage::set_verifier_profile(&env, &verifier, &profile_uri);
-        VerifierProfileUpdated { verifier, profile_uri }.publish(&env);
+        VerifierProfileUpdated {
+            verifier,
+            profile_uri,
+        }
+        .publish(&env);
         Ok(())
     }
 
+    /// Hands admin control straight to `new_admin` in a single step.
+    ///
+    /// Only the current admin may call this. Prefer [`propose_admin`] followed
+    /// by [`accept_admin`] so the incoming admin proves control of the key
+    /// before the handover lands (#332). Emits [`AdminChanged`].
+    ///
+    /// # Errors
+    /// - [`Error::Unauthorized`]: caller is not the current admin, or
+    ///   `new_admin` is the contract address itself, which can never sign.
     pub fn set_admin(env: Env, new_admin: Address) {
-        let old_admin = storage::admin(&env)?;
+        let old_admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
         old_admin.require_auth();
+        // #332: a contract-address admin can never authorize anything, so it
+        // would permanently lock administrative control.
+        if new_admin == env.current_contract_address() {
+            env.panic_with_error(Error::Unauthorized);
+        }
         storage::bump_instance(&env);
         storage::set_admin(&env, &new_admin);
         storage::remove_pending_admin(&env);
@@ -343,7 +372,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
     pub fn nominate_admin(env: Env, candidate: Address) {
-        let current_admin = storage::admin(&env)?;
+        let current_admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
         current_admin.require_auth();
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &candidate);
@@ -363,7 +392,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin.
     pub fn propose_admin(env: Env, new_admin: Address) {
-        let current_admin = storage::admin(&env)?;
+        let current_admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
         current_admin.require_auth();
         storage::bump_instance(&env);
         storage::set_pending_admin(&env, &new_admin);
@@ -416,7 +445,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn pause(env: Env) {
-        let admin = storage::admin(&env)?;
+        let admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
         admin.require_auth();
         storage::bump_instance(&env);
         storage::set_paused(&env, true);
@@ -430,7 +459,7 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn unpause(env: Env) {
-        let admin = storage::admin(&env)?;
+        let admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
         admin.require_auth();
         storage::bump_instance(&env);
         storage::set_paused(&env, false);
@@ -444,20 +473,23 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
+    /// - [`Error::InvalidAmount`]: `new_wasm_hash` is the all-zero hash.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
-        let admin = storage::admin(&env)?;
-        admin.require_auth();
-        storage::bump_instance(&env);
-        // Reject the all-zero default hash with a typed error (#343).
+        Self::ensure_current_schema(&env)?;
+        storage::admin(&env)?.require_auth();
+        Self::upgrade_impl(&env, new_wasm_hash)
+    }
+    fn upgrade_impl(env: &Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
+        storage::bump_instance(env);
         // #343: reject the all-zero default hash with a typed error so
         // deployment automation fails early instead of at ledger execution.
-        let zero_hash = BytesN::from_array(&env, &[0u8; 32]);
+        let zero_hash = BytesN::from_array(env, &[0u8; 32]);
         if new_wasm_hash == zero_hash {
             return Err(Error::InvalidAmount);
         }
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
-        ContractUpgraded { new_wasm_hash }.publish(&env);
+        ContractUpgraded { new_wasm_hash }.publish(env);
         Ok(())
     }
 
@@ -480,7 +512,9 @@ impl Aidline {
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the admin.
     pub fn migrate(env: Env) -> u32 {
-        storage::admin(&env)?.require_auth();
+        storage::admin(&env)
+            .unwrap_or_else(|err| env.panic_with_error(err))
+            .require_auth();
         let from = storage::schema_version(&env);
         let mut version = from;
         while version < SCHEMA_VERSION {
@@ -514,17 +548,20 @@ impl Aidline {
     pub fn set_platform_fee(env: Env, fee_bps: u32) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
-        storage::bump_instance(&env);
+        Self::set_platform_fee_impl(&env, fee_bps)
+    }
+    fn set_platform_fee_impl(env: &Env, fee_bps: u32) -> Result<(), Error> {
+        storage::bump_instance(env);
         if fee_bps > MAX_PLATFORM_FEE_BPS {
             return Err(Error::InvalidAmount);
         }
-        if fee_bps > 0 && storage::treasury(&env).is_none() {
+        if fee_bps > 0 && storage::treasury(env).is_none() {
             // #341: non-zero fee without a treasury reads as a fee while
             // release_milestone collects nothing.
             return Err(Error::Unauthorized);
         }
-        storage::set_platform_fee(&env, fee_bps);
-        PlatformFeeUpdated { fee_bps }.publish(&env);
+        storage::set_platform_fee(env, fee_bps);
+        PlatformFeeUpdated { fee_bps }.publish(env);
         Ok(())
     }
 
@@ -537,13 +574,16 @@ impl Aidline {
     pub fn set_treasury(env: Env, treasury: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
+        Self::set_treasury_impl(&env, treasury)
+    }
+    fn set_treasury_impl(env: &Env, treasury: Address) -> Result<(), Error> {
         if treasury == env.current_contract_address() {
             // #342: treasury set to the contract traps fees as surplus.
             return Err(Error::Unauthorized);
         }
-        storage::bump_instance(&env);
-        storage::set_treasury(&env, &treasury);
-        TreasuryUpdated { treasury }.publish(&env);
+        storage::bump_instance(env);
+        storage::set_treasury(env, &treasury);
+        TreasuryUpdated { treasury }.publish(env);
         Ok(())
     }
 
@@ -821,7 +861,8 @@ impl Aidline {
     /// # Errors
     /// - [`Error::BondNotFound`]: no bond record exists for `verifier`.
     /// - [`Error::BondNotWithdrawable`]: bond is not in `PendingWithdrawal`
-    ///   status, or the remaining amount is zero.
+    ///   status, the remaining amount is zero, or `verifier` is still an
+    ///   active verifier (#337).
     /// - [`Error::WithdrawDelayNotMet`]: the required delay since
     ///   deregistration has not yet elapsed.
     /// - [`Error::TokenTransferFailed`]: transferring the bond back to
@@ -832,6 +873,12 @@ impl Aidline {
         storage::bump_instance(&env);
 
         let mut bond = storage::verifier_bond(&env, &verifier).ok_or(Error::BondNotFound)?;
+
+        // #337: an active verifier's bond is live collateral, so it can never
+        // be drained through the withdrawal path.
+        if storage::is_verifier(&env, &verifier) {
+            return Err(Error::BondNotWithdrawable);
+        }
 
         if bond.status != BondStatus::PendingWithdrawal {
             return Err(Error::BondNotWithdrawable);
@@ -984,14 +1031,17 @@ impl Aidline {
     pub fn set_slasher(env: Env, slasher: Address) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
+        Self::set_slasher_impl(&env, slasher)
+    }
+    fn set_slasher_impl(env: &Env, slasher: Address) -> Result<(), Error> {
         if slasher == env.current_contract_address() {
             // #342: the contract cannot sign, so it must never be the slasher.
             return Err(Error::Unauthorized);
         }
-        let old = storage::slasher(&env)?;
-        storage::set_slasher(&env, &slasher);
-        storage::bump_instance(&env);
-        SlasherChanged { old, new: slasher }.publish(&env);
+        let old = storage::slasher(env)?;
+        storage::set_slasher(env, &slasher);
+        storage::bump_instance(env);
+        SlasherChanged { old, new: slasher }.publish(env);
         Ok(())
     }
 
@@ -1870,9 +1920,6 @@ impl Aidline {
         // finalize_milestone accountability ambiguous.
         if storage::pending_approval(&env, campaign_id).is_some() {
             return Err(Error::ProposalPending);
-        // #345: never silently rewrite a multisig set to one verifier.
-        if campaign.verifiers.len() > 1 {
-            return Err(Error::InvalidThreshold);
         }
 
         if campaign.raised >= campaign.goal {
@@ -2820,8 +2867,7 @@ impl Aidline {
             0
         };
         let remaining = milestone_amount.saturating_sub(already_paid);
-        let total_pledged_pulled =
-            Self::pull_pledges(env, campaign_id, remaining, &mut campaign);
+        let total_pledged_pulled = Self::pull_pledges(env, campaign_id, remaining, &mut campaign);
 
         PledgeSettlement {
             campaign_id,
@@ -2985,10 +3031,13 @@ impl Aidline {
 
         Self::cancel_campaign_state(&env, &mut campaign, None);
 
+        // #328: report the same unreleased escrow figure `CampaignCancelled`
+        // carries so indexers can reconcile either cancellation entry point.
         CampaignCancelledWithReason {
             campaign_id,
             caller,
             reason_uri,
+            unreleased_amount: campaign.raised.saturating_sub(campaign.released),
         }
         .publish(&env);
         Ok(())
@@ -3278,6 +3327,11 @@ impl Aidline {
         let mut campaign = storage::campaign(&env, campaign_id)?;
         Self::ensure_open(&env, &campaign)?;
 
+        // #345: never silently rewrite a multisig set to one verifier.
+        if campaign.verifiers.len() > 1 {
+            return Err(Error::InvalidThreshold);
+        }
+
         if campaign.verifier_reassignments >= MAX_VERIFIER_REASSIGNMENTS {
             return Err(Error::MaxVerifierReassignmentsExceeded);
         }
@@ -3310,7 +3364,12 @@ impl Aidline {
         // stale sign-off behind. Completed milestones keep their history.
         let current_milestone = campaign.milestones_released;
         storage::save_milestone_approvals(&env, campaign_id, current_milestone, &Vec::new(&env));
-        storage::save_milestone_approval_proofs(&env, campaign_id, current_milestone, &Vec::new(&env));
+        storage::save_milestone_approval_proofs(
+            &env,
+            campaign_id,
+            current_milestone,
+            &Vec::new(&env),
+        );
         storage::save_campaign(&env, &campaign);
         Self::open_verifier_assignments(&env, &campaign.verifiers);
         // Only the new verifier is assigned now; the old one keeps the record
@@ -3354,10 +3413,10 @@ impl Aidline {
     ) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
-        Self::reassign_multisig_verifier_impl(env, campaign_id, old_verifier, new_verifier)
+        Self::reassign_multisig_verifier_impl(&env, campaign_id, old_verifier, new_verifier)
     }
     fn reassign_multisig_verifier_impl(
-        env: Env,
+        env: &Env,
         campaign_id: u64,
         old_verifier: Address,
         new_verifier: Address,
@@ -3415,11 +3474,7 @@ impl Aidline {
     /// slasher. The action can be executed by anyone once
     /// [`TIMELOCK_DELAY`] seconds have passed, and stays executable for
     /// [`TIMELOCK_GRACE_PERIOD`] seconds after that. Emits [`ActionQueued`].
-    pub fn queue_action(
-        env: Env,
-        caller: Address,
-        action: TimelockedAction,
-    ) -> Result<u64, Error> {
+    pub fn queue_action(env: Env, caller: Address, action: TimelockedAction) -> Result<u64, Error> {
         Self::ensure_current_schema(&env)?;
         caller.require_auth();
         // #339: authorize the same principals the direct paths use — the
@@ -3445,7 +3500,7 @@ impl Aidline {
         ActionQueued { action_id, eta }.publish(&env);
         Ok(action_id)
     }
-        /// Cancels a queued action before it is executed.
+    /// Cancels a queued action before it is executed.
     ///
     /// Only the admin may call this. Emits [`ActionCancelled`].
     ///
@@ -3496,6 +3551,18 @@ impl Aidline {
             }
             TimelockedAction::SetBondWithdrawDelay(delay) => {
                 Self::set_bond_withdraw_delay_impl(&env, delay)?;
+            }
+            TimelockedAction::Upgrade(new_wasm_hash) => {
+                Self::upgrade_impl(&env, new_wasm_hash)?;
+            }
+            TimelockedAction::SetPlatformFee(fee_bps) => {
+                Self::set_platform_fee_impl(&env, fee_bps)?;
+            }
+            TimelockedAction::SetTreasury(treasury) => {
+                Self::set_treasury_impl(&env, treasury)?;
+            }
+            TimelockedAction::SetSlasher(slasher) => {
+                Self::set_slasher_impl(&env, slasher)?;
             }
         }
 
@@ -3588,10 +3655,7 @@ impl Aidline {
     ///
     /// # Errors
     /// - [`Error::CampaignNotFound`]: no campaign with `campaign_id` exists.
-    pub fn get_campaign_milestones(
-        env: Env,
-        campaign_id: u64,
-    ) -> Result<(Vec<i128>, u32), Error> {
+    pub fn get_campaign_milestones(env: Env, campaign_id: u64) -> Result<(Vec<i128>, u32), Error> {
         let campaign = storage::campaign(&env, campaign_id)?;
         Ok((campaign.milestones, campaign.milestones_released))
     }

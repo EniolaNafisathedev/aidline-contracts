@@ -58,6 +58,7 @@ stellar keys generate sponsor1 --network testnet --fund
   - [create_pledge](#create_pledge)
 - [Administration](#administration)
   - [set_admin](#set_admin)
+  - [propose_admin / accept_admin](#propose_admin--accept_admin)
 - [Read-Only Views & Maintenance](#read-only-views--maintenance)
   - [get_campaign](#get_campaign)
   - [campaign_count](#campaign_count)
@@ -410,7 +411,9 @@ stellar contract invoke \
 
 ### `set_admin`
 
-Transfers administrative control of the contract to a new address.
+Transfers administrative control of the contract to a new address in a single step.
+
+Keep this function for compatibility only. Prefer [`propose_admin` / `accept_admin`](#propose_admin--accept_admin) so the incoming admin proves control of the key before the handover lands. A mistyped or unreachable address here means administrative control is lost. The contract address itself is rejected with `Error::Unauthorized` (#332).
 
 ```sh
 stellar contract invoke \
@@ -419,6 +422,29 @@ stellar contract invoke \
   --network testnet \
   -- set_admin \
   --new_admin $(stellar keys address deployer)
+```
+
+---
+
+### `propose_admin` / `accept_admin`
+
+The recommended two-step admin handover. The current admin proposes `new_admin`, and `new_admin` must accept, which proves it controls the key. Read the pending proposal with `pending_admin`.
+
+```sh
+# Current admin proposes the incoming admin.
+stellar contract invoke \
+  --id $AIDLINE_CONTRACT_ID \
+  --source current_admin \
+  --network testnet \
+  -- propose_admin \
+  --new_admin $(stellar keys address next_admin)
+
+# The incoming admin accepts, proving control of the key.
+stellar contract invoke \
+  --id $AIDLINE_CONTRACT_ID \
+  --source next_admin \
+  --network testnet \
+  -- accept_admin
 ```
 
 ---

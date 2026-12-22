@@ -181,7 +181,7 @@ All entity-scoped events use a standardized topic layout: `(action_symbol, prima
 | `MilestoneApproved` | `approved` | `campaign_id` | `milestone_index` | `verifier`, `approvals_count`, `threshold` |
 | `MilestoneRejected` | `ml_rej` | `campaign_id` | `milestone_index` | `verifier`, `reason`, `details_uri` |
 | `CampaignCancelled` | `canceled` | `campaign_id` | — | `caller`, `unreleased_amount` |
-| `CampaignCancelledWithReason` | `canceled` | `campaign_id` | — | `caller`, `reason_uri` |
+| `CampaignCancelledWithReason` | `canceled` | `campaign_id` | — | `caller`, `reason_uri`, `unreleased_amount` |
 | `CampaignArchived` | `archived` | `campaign_id` | — | none |
 | `Refunded` | `refunded` | `campaign_id` | `donor` | `amount` |
 | `CancelVoted` | `cvote` | `campaign_id` | `donor` | `weight`, `total` |

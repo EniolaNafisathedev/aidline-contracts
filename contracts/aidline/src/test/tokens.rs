@@ -637,7 +637,10 @@ fn test_uninitialized_admin_and_token_return_typed_error() {
 fn test_view_version() {
     let s = Setup::new();
     let version = s.client.version();
-    assert!(s.env.auths().is_empty(), "version requires no authorization");
+    assert!(
+        s.env.auths().is_empty(),
+        "version requires no authorization"
+    );
     assert!(!version.is_empty());
     assert_eq!(version, String::from_str(&s.env, env!("CARGO_PKG_VERSION")));
     assert_eq!(version, String::from_str(&s.env, "0.1.0"));
@@ -927,7 +930,9 @@ impl MockFailingToken {
         if from_bal < amount {
             return Err(MockTokenError::TransferRejected);
         }
-        env.storage().instance().set(&from_key, &(from_bal - amount));
+        env.storage()
+            .instance()
+            .set(&from_key, &(from_bal - amount));
         let to_addr = to.address();
         let to_key = (soroban_sdk::symbol_short!("bal"), to_addr);
         let to_bal: i128 = env.storage().instance().get(&to_key).unwrap_or(0);
@@ -964,7 +969,9 @@ impl MockFailingToken {
         env.storage()
             .instance()
             .set(&allow_key, &(allowed - amount));
-        env.storage().instance().set(&from_key, &(from_bal - amount));
+        env.storage()
+            .instance()
+            .set(&from_key, &(from_bal - amount));
         let to_key = (soroban_sdk::symbol_short!("bal"), to);
         let to_bal: i128 = env.storage().instance().get(&to_key).unwrap_or(0);
         env.storage().instance().set(&to_key, &(to_bal + amount));

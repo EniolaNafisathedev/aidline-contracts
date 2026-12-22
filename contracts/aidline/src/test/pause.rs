@@ -178,8 +178,7 @@ fn pause_blocks_apply_matching_claim_streamed_create_pledge_and_execute_action()
     // Prepare a pledge allowance.
     let pledgor = s.donor(500);
     let expiry = s.env.ledger().sequence() + 1_000;
-    s.token
-        .approve(&pledgor, &s.client.address, &200, &expiry);
+    s.token.approve(&pledgor, &s.client.address, &200, &expiry);
 
     // Prepare a cancelled campaign for refund_for verification while paused.
     let cancel_id = s.campaign();

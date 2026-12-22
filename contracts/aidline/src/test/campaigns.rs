@@ -1119,7 +1119,10 @@ fn archive_campaign_deletes_campaign_pledges_only() {
     s.client.approve_milestone(&id0, &s.proof());
     s.client.approve_milestone(&id0, &s.proof());
     s.client.approve_milestone(&id0, &s.proof());
-    assert_eq!(s.client.get_campaign(&id0).status, CampaignStatus::Completed);
+    assert_eq!(
+        s.client.get_campaign(&id0).status,
+        CampaignStatus::Completed
+    );
 
     s.client.archive_campaign(&id0);
     assert_eq!(s.client.get_pledge(&pledge0), None);

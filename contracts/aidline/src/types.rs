@@ -1,4 +1,4 @@
-use soroban_sdk::{Address, String, Vec, contracttype};
+use soroban_sdk::{Address, BytesN, String, Vec, contracttype};
 
 /// What a campaign is raising money for.
 #[contracttype]
@@ -196,6 +196,14 @@ pub enum TimelockedAction {
     SetBondRequirement(i128),
     /// `set_bond_withdraw_delay(delay)`
     SetBondWithdrawDelay(u64),
+    /// `upgrade(new_wasm_hash)`
+    Upgrade(BytesN<32>),
+    /// `set_platform_fee(fee_bps)`
+    SetPlatformFee(u32),
+    /// `set_treasury(treasury)`
+    SetTreasury(Address),
+    /// `set_slasher(slasher)`
+    SetSlasher(Address),
 }
 
 /// An action waiting in the timelock queue.

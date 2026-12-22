@@ -259,8 +259,11 @@ fn test_events_emitted() {
     let v2 = Address::generate(&s.env);
     s.client.add_verifier(&s.admin, &v2);
     assert_event_topic(&s, symbol_short!("verifier"));
-    s.client
-        .set_verifier_profile(&v2, &String::from_str(&s.env, "ipfs://verifier-profile"));
+    s.client.set_verifier_profile(
+        &s.admin,
+        &v2,
+        &String::from_str(&s.env, "ipfs://verifier-profile"),
+    );
     assert_event_topic(&s, symbol_short!("vf_prof"));
     s.client.reassign_verifier(&id, &v2);
     assert_event_topic(&s, symbol_short!("vf_reass"));
@@ -1084,4 +1087,46 @@ fn test_approve_milestone_single_campaign_write_and_atomic_rollback() {
     assert_eq!(after_ok.milestones_released, 1);
     assert_eq!(after_ok.status, CampaignStatus::Completed);
     assert_eq!(s.client.get_pledge(&pid).unwrap().pulled_amount, 400);
+}
+
+// ─── #328: cancellation events carry the unreleased escrow amount ───────────
+
+#[test]
+fn cancel_campaign_with_reason_reports_the_unreleased_amount() {
+    let s = Setup::new();
+    let id = s.client.create_campaign(
+        &s.creator,
+        &s.beneficiary,
+        &s.verifier,
+        &s.token.address,
+        &CampaignKind::Emergency,
+        &String::from_str(&s.env, "ipfs://cancel-reason"),
+        &(s.env.ledger().timestamp() + 30 * DAY),
+        &vec![&s.env, 200, 300],
+    );
+    let donor = s.donor(500);
+    s.client.donate(&donor, &id, &500);
+    s.client.approve_milestone(&id, &s.proof());
+    assert_eq!(s.client.get_campaign(&id).released, 200);
+
+    let reason = String::from_str(&s.env, "ipfs://reason");
+    s.client
+        .cancel_campaign_with_reason(&s.creator, &id, &reason);
+
+    let events = s.env.events().all().filter_by_contract(&s.client.address);
+    let payload = events.events().iter().find_map(|ev| {
+        let ContractEventBody::V0(body) = &ev.body;
+        if body.topics.len() != 2
+            || Symbol::try_from_val(&s.env, &body.topics[0]) != Ok(symbol_short!("canceled"))
+        {
+            return None;
+        }
+        let data = Val::try_from_val(&s.env, &body.data).ok()?;
+        <(Address, String, i128)>::try_from_val(&s.env, &data).ok()
+    });
+    assert_eq!(
+        payload,
+        Some((s.creator.clone(), reason, 300)),
+        "CampaignCancelledWithReason should carry caller, reason URI and unreleased amount"
+    );
 }

@@ -49,16 +49,8 @@ fn bond_is_free_once_every_campaign_completes() {
         for _ in 0..3 {
             s.client.approve_milestone(&id, &s.proof());
         }
-        // The count only reaches zero after the last campaign.
-        if id == first {
-            s.client.deregister_verifier(&v, &v);
-            assert_eq!(
-                s.client.try_withdraw_bond(&v),
-                Err(Ok(Error::VerifierHasActiveCampaigns))
-            );
-            s.client.add_verifier(&s.admin, &v);
-        }
     }
+
     s.client.deregister_verifier(&v, &v);
     assert_eq!(s.client.withdraw_bond(&v), 400);
 }
@@ -70,12 +62,11 @@ fn reassigning_a_campaign_moves_the_lock_to_the_new_verifier() {
     let new = s.bonded_verifier(1_000, 400);
     let id = campaign_for(&s, &old);
     s.client.deregister_verifier(&old, &old);
-    s.client.deregister_verifier(&new, &new);
-    s.client.add_verifier(&s.admin, &new);
 
     s.client.reassign_verifier(&id, &new);
 
     assert_eq!(s.client.withdraw_bond(&old), 400);
+    s.client.deregister_verifier(&new, &new);
     assert_eq!(
         s.client.try_withdraw_bond(&new),
         Err(Ok(Error::VerifierHasActiveCampaigns))

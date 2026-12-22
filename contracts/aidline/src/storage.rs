@@ -269,7 +269,10 @@ pub fn shift_remaining_milestone_due_dates(
     new_deadline: u64,
 ) {
     let key = DataKey::MilestoneDueDates(campaign_id);
-    let Some(mut due_dates) = env.storage().persistent().get::<_, soroban_sdk::Vec<u64>>(&key)
+    let Some(due_dates) = env
+        .storage()
+        .persistent()
+        .get::<_, soroban_sdk::Vec<u64>>(&key)
     else {
         return;
     };
@@ -680,9 +683,7 @@ pub fn total_bonded(env: &Env) -> i128 {
 }
 
 pub fn set_total_bonded(env: &Env, amount: i128) {
-    env.storage()
-        .instance()
-        .set(&DataKey::TotalBonded, &amount);
+    env.storage().instance().set(&DataKey::TotalBonded, &amount);
 }
 
 /// Incremental escrow obligation for `token` (issue #295): the sum of every

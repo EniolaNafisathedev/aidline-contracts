@@ -14,7 +14,13 @@ fn creator_can_extend_deadline_once() {
 
     let new_deadline = original_deadline + 15 * DAY;
     s.client.extend_deadline(&id, &new_deadline);
-    assert_campaign_extended_event(&s.env, &s.client.address, id, original_deadline, new_deadline);
+    assert_campaign_extended_event(
+        &s.env,
+        &s.client.address,
+        id,
+        original_deadline,
+        new_deadline,
+    );
 
     let updated = s.client.get_campaign(&id);
     assert_eq!(updated.deadline, new_deadline);

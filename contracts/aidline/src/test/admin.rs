@@ -255,3 +255,21 @@ fn non_admin_cannot_nominate_admin() {
     assert_eq!(res.unwrap_err().unwrap(), expected_auth_err);
     assert_eq!(s.client.pending_admin(), None);
 }
+
+// ─── #332: single-step set_admin cannot name the contract itself ────────────
+
+#[test]
+fn set_admin_rejects_the_contract_address() {
+    let s = Setup::new();
+    let contract_addr = s.client.address.clone();
+    assert!(s.client.try_set_admin(&contract_addr).is_err());
+    assert_eq!(s.client.admin(), s.admin);
+}
+
+#[test]
+fn set_admin_still_transfers_control_to_a_regular_address() {
+    let s = Setup::new();
+    let new_admin = Address::generate(&s.env);
+    s.client.set_admin(&new_admin);
+    assert_eq!(s.client.admin(), new_admin);
+}

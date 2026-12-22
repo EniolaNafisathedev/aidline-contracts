@@ -95,9 +95,10 @@ fn queued_slash_runs_the_normal_slash_logic_after_the_delay() {
     let donor = s.donor(100);
     s.client.donate(&donor, &id, &100);
 
-    let action = s
-        .client
-        .queue_action(&s.admin, &TimelockedAction::SlashVerifier(v.clone(), id, 150));
+    let action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::SlashVerifier(v.clone(), id, 150),
+    );
     assert_eq!(s.client.get_verifier_bond(&v).unwrap().remaining, 400);
 
     let now = s.env.ledger().timestamp();
@@ -115,14 +116,95 @@ fn queued_reassignment_runs_after_the_delay() {
     let new_verifier = Address::generate(&s.env);
     s.client.add_verifier(&s.admin, &new_verifier);
 
-    let action = s.client.queue_action(&s.admin, &TimelockedAction::ReassignVerifier(
-        id,
-        new_verifier.clone(),
-    ));
+    let action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::ReassignVerifier(id, new_verifier.clone()),
+    );
     assert_eq!(s.client.get_campaign(&id).verifier, s.verifier);
 
     let now = s.env.ledger().timestamp();
     s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
     s.client.execute_action(&action);
     assert_eq!(s.client.get_campaign(&id).verifier, new_verifier);
+}
+
+// ─── #327: privileged config changes are timelockable ──────────────────────
+
+#[test]
+fn queued_treasury_fee_and_slasher_changes_execute_after_the_delay() {
+    let s = Setup::new();
+    let treasury = Address::generate(&s.env);
+    let slasher = Address::generate(&s.env);
+
+    let treasury_id = s
+        .client
+        .queue_action(&s.admin, &TimelockedAction::SetTreasury(treasury.clone()));
+    let slasher_id = s
+        .client
+        .queue_action(&s.admin, &TimelockedAction::SetSlasher(slasher.clone()));
+    let fee_id = s
+        .client
+        .queue_action(&s.admin, &TimelockedAction::SetPlatformFee(150));
+
+    let eta = s.client.queued_action(&fee_id).unwrap().eta;
+    assert_eq!(
+        s.client.try_execute_action(&treasury_id),
+        Err(Ok(Error::TimelockNotReady))
+    );
+    s.env
+        .ledger()
+        .set_timestamp(eta + TIMELOCK_GRACE_PERIOD + 1);
+    assert_eq!(
+        s.client.try_execute_action(&slasher_id),
+        Err(Ok(Error::ActionExpired))
+    );
+
+    s.env.ledger().set_timestamp(eta);
+    s.client.execute_action(&treasury_id);
+    s.client.execute_action(&fee_id);
+    s.client.execute_action(&slasher_id);
+
+    assert_eq!(s.client.treasury(), Some(treasury));
+    assert_eq!(s.client.platform_fee(), 150);
+    assert_eq!(s.client.get_slasher(), slasher);
+}
+
+#[test]
+fn queued_upgrade_runs_the_direct_path_checks() {
+    let s = Setup::new();
+    let zero = soroban_sdk::BytesN::from_array(&s.env, &[0u8; 32]);
+    let id = s
+        .client
+        .queue_action(&s.admin, &TimelockedAction::Upgrade(zero));
+
+    let eta = s.client.queued_action(&id).unwrap().eta;
+    s.env.ledger().set_timestamp(eta);
+    assert_eq!(
+        s.client.try_execute_action(&id),
+        Err(Ok(Error::InvalidAmount))
+    );
+    // A failed execution rolls back, so the action stays queued for a retry.
+    assert!(s.client.queued_action(&id).is_some());
+}
+
+#[test]
+fn non_admin_cannot_queue_privileged_config_changes() {
+    let s = Setup::new();
+    let outsider = Address::generate(&s.env);
+    let treasury = Address::generate(&s.env);
+    let slasher = Address::generate(&s.env);
+    let zero = soroban_sdk::BytesN::from_array(&s.env, &[0u8; 32]);
+
+    for action in [
+        TimelockedAction::Upgrade(zero),
+        TimelockedAction::SetPlatformFee(100),
+        TimelockedAction::SetTreasury(treasury),
+        TimelockedAction::SetSlasher(slasher),
+    ] {
+        assert_eq!(
+            s.client.try_queue_action(&outsider, &action),
+            Err(Ok(Error::Unauthorized)),
+            "outsider must not queue {action:?}"
+        );
+    }
 }

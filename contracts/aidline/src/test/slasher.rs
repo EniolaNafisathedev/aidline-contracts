@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::Role;
+
 fn only_signed_by(s: &Setup, who: &Address, v: &Address, id: u64) -> Result<(), ()> {
     let auth = MockAuth {
         address: who,
@@ -104,14 +106,14 @@ fn queueing_a_slash_needs_the_slasher_not_the_admin() {
         invoke: &MockAuthInvoke {
             contract: &s.client.address,
             fn_name: "queue_action",
-            args: (action.clone(),).into_val(&s.env),
+            args: (s.admin.clone(), action.clone()).into_val(&s.env),
             sub_invokes: &[],
         },
     };
     assert!(
         s.client
             .mock_auths(&[admin_only])
-            .try_queue_action(&action)
+            .try_queue_action(&s.admin, &action)
             .is_err()
     );
 
@@ -121,11 +123,13 @@ fn queueing_a_slash_needs_the_slasher_not_the_admin() {
         invoke: &MockAuthInvoke {
             contract: &s.client.address,
             fn_name: "queue_action",
-            args: (action.clone(),).into_val(&s.env),
+            args: (slasher.clone(), action.clone()).into_val(&s.env),
             sub_invokes: &[],
         },
     };
-    s.client.mock_auths(&[by_slasher]).queue_action(&s.admin, &action);
+    s.client
+        .mock_auths(&[by_slasher])
+        .queue_action(&slasher, &action);
 
     // Other admin actions are still queued by the admin.
     s.client

@@ -403,7 +403,8 @@ fn verifier_profile_uri_recorded_and_queried() {
     assert_eq!(s.client.verifier_profile(&s.verifier), None);
 
     // Admin sets profile URI for registered verifier
-    s.client.set_verifier_profile(&s.admin, &s.verifier, &profile);
+    s.client
+        .set_verifier_profile(&s.admin, &s.verifier, &profile);
     assert_eq!(
         s.client.verifier_profile(&s.verifier),
         Some(profile.clone())
@@ -411,7 +412,8 @@ fn verifier_profile_uri_recorded_and_queried() {
 
     // Admin can update profile URI
     let updated_profile = String::from_str(&s.env, "https://redcross.org/updated-profile");
-    s.client.set_verifier_profile(&s.admin, &s.verifier, &updated_profile);
+    s.client
+        .set_verifier_profile(&s.admin, &s.verifier, &updated_profile);
     assert_eq!(
         s.client.verifier_profile(&s.verifier),
         Some(updated_profile)
@@ -430,7 +432,8 @@ fn verifier_profile_only_admin_and_only_registered_verifiers() {
 
     // Fails for unregistered verifier address
     assert_eq!(
-        s.client.try_set_verifier_profile(&stranger, &s.verifier, &profile),
+        s.client
+            .try_set_verifier_profile(&stranger, &s.verifier, &profile),
         Err(Ok(Error::NotVerifier))
     );
 
@@ -444,10 +447,10 @@ fn verifier_profile_only_admin_and_only_registered_verifiers() {
             sub_invokes: &[],
         },
     };
-    let res = s
-        .client
-        .mock_auths(&[auth])
-        .try_set_verifier_profile(&s.verifier, &profile);
+    let res =
+        s.client
+            .mock_auths(&[auth])
+            .try_set_verifier_profile(&s.admin, &s.verifier, &profile);
     assert_eq!(res.unwrap_err(), Err(InvokeError::Abort));
 
     // Reject URI exceeding MAX_URI_LENGTH (256)
@@ -456,7 +459,8 @@ fn verifier_profile_only_admin_and_only_registered_verifiers() {
         "https://example.com/very-long-verifier-profile-uri-exceeding-two-hundred-and-fifty-six-bytes-limit-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding-padding",
     );
     assert_eq!(
-        s.client.try_set_verifier_profile(&s.admin, &s.verifier, &long_uri),
+        s.client
+            .try_set_verifier_profile(&s.admin, &s.verifier, &long_uri),
         Err(Ok(Error::UriTooLong))
     );
 }

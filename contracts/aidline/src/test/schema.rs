@@ -101,7 +101,10 @@ fn every_mutating_entry_point_refuses_to_run_while_a_migration_is_pending() {
 
     // Campaign lifecycle.
     assert_pending!(s.client.try_cancel_campaign(&s.creator, &id));
-    assert_pending!(s.client.try_cancel_campaign_with_reason(&s.creator, &id, &uri));
+    assert_pending!(
+        s.client
+            .try_cancel_campaign_with_reason(&s.creator, &id, &uri)
+    );
     assert_pending!(s.client.try_vote_cancel(&donor, &id));
     assert_pending!(s.client.try_withdraw_cancel_vote(&donor, &id));
     assert_pending!(s.client.try_execute_vote_cancel(&id));
@@ -112,17 +115,26 @@ fn every_mutating_entry_point_refuses_to_run_while_a_migration_is_pending() {
     assert_pending!(s.client.try_rollover_refund(&donor, &id, &id));
 
     // Timelock.
-    assert_pending!(s.client.try_queue_action(&TimelockedAction::SetBondRequirement(500)));
+    assert_pending!(
+        s.client
+            .try_queue_action(&s.admin, &TimelockedAction::SetBondRequirement(500))
+    );
     assert_pending!(s.client.try_cancel_action(&0));
     assert_pending!(s.client.try_execute_action(&0));
 
     // Bonds and verifiers.
     assert_pending!(s.client.try_withdraw_bond(&s.verifier));
     assert_pending!(s.client.try_deregister_verifier(&s.admin, &s.verifier));
-    assert_pending!(s.client.try_slash_verifier(&s.admin, &s.verifier, &id, &100));
+    assert_pending!(
+        s.client
+            .try_slash_verifier(&s.admin, &s.verifier, &id, &100)
+    );
     assert_pending!(s.client.try_add_verifier(&s.admin, &outsider));
     assert_pending!(s.client.try_remove_verifier(&s.admin, &s.verifier));
-    assert_pending!(s.client.try_set_verifier_profile(&s.admin, &s.verifier, &uri));
+    assert_pending!(
+        s.client
+            .try_set_verifier_profile(&s.admin, &s.verifier, &uri)
+    );
     assert_pending!(s.client.try_cancel_pledge(&donor, &0));
 
     // Roles and admin configuration.

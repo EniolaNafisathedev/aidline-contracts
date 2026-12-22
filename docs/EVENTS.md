@@ -22,6 +22,7 @@ All entity-scoped events follow a uniform topic hierarchy:
 | `MilestoneReleased` | `released` | `(symbol, campaign_id, index)` | `(amount, fee, net_transferred, proof_uri, cumulative_released, is_completed)` | `approve_milestone`, `approve_milestone_multisig`, `finalize_milestone` |
 | `MilestoneRejected` | `ml_rej` | `(symbol, campaign_id, milestone_index)` | `(verifier, reason, details_uri)` | `reject_milestone` |
 | `CampaignCancelled` | `canceled` | `(symbol, campaign_id)` | `(caller, unreleased_amount)` | `cancel_campaign`, `reject_milestone`, `refund`, `vote_cancel`, `execute_vote_cancel` |
+| `CampaignCancelledWithReason` | `canceled` | `(symbol, campaign_id)` | `(caller, reason_uri, unreleased_amount)` | `cancel_campaign_with_reason` |
 | `Refunded` | `refunded` | `(symbol, campaign_id, donor)` | `amount` | `refund` |
 | `VerifierUpdated` | `verifier` | `(symbol, verifier)` | `active` | `add_verifier`, `remove_verifier` |
 | `AdminChanged` | `adm_chng` | `(symbol, old, new)` | `()` (empty) | `set_admin`, `accept_admin` |
@@ -123,6 +124,18 @@ Emitted when a campaign is stopped early, opening pro-rata refunds of the remain
 - **Topics**: `(symbol_short!("canceled"), campaign_id: u64)`
 - **Data**: `(caller: Address, unreleased_amount: i128)`
 - **Emitted by**: `cancel_campaign`, `reject_milestone` (fraud), `refund` (overdue milestone), `vote_cancel`, `execute_vote_cancel`
+
+### 5a. `CampaignCancelledWithReason`
+Emitted when a creator or admin stops a campaign and records an off-chain reason URI. Carries the same unreleased escrow figure as `CampaignCancelled` so indexers can reconcile both cancellation paths (#328).
+- **Fields in code**:
+  1. `campaign_id: u64`
+  2. `caller: Address`
+  3. `reason_uri: String`
+  4. `unreleased_amount: i128`
+- **Topics**: `(symbol_short!("canceled"), campaign_id: u64)`
+- **Data**: `(caller: Address, reason_uri: String, unreleased_amount: i128)`
+- **Emitted by**: `cancel_campaign_with_reason`
+- **Indexer note**: shares topic 0 and topic 1 with `CampaignCancelled`; distinguish them by the three-element data payload (this event) versus the two-element payload of `CampaignCancelled`.
 
 ### 6. `Refunded`
 Emitted when a donor reclaims their pro-rata unreleased contribution following campaign cancellation or expiration.
