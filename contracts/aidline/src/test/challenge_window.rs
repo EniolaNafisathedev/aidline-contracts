@@ -332,8 +332,8 @@ fn reassign_verifier_clears_partial_approvals_and_proofs_for_current_milestone()
         s.env
             .storage()
             .persistent()
-            .get::<crate::DataKey, soroban_sdk::Vec<soroban_sdk::Address>>(
-                &crate::DataKey::MilestoneApprovals(id, 0),
+            .get::<crate::types::DataKey, soroban_sdk::Vec<soroban_sdk::Address>>(
+                &crate::types::DataKey::MilestoneApprovals(id, 0),
             )
             .is_none()
     });
@@ -342,8 +342,8 @@ fn reassign_verifier_clears_partial_approvals_and_proofs_for_current_milestone()
         s.env
             .storage()
             .persistent()
-            .get::<crate::DataKey, soroban_sdk::Vec<soroban_sdk::String>>(
-                &crate::DataKey::MilestoneApprovalProofs(id, 0),
+            .get::<crate::types::DataKey, soroban_sdk::Vec<soroban_sdk::String>>(
+                &crate::types::DataKey::MilestoneApprovalProofs(id, 0),
             )
             .is_none()
     });

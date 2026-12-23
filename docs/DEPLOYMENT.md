@@ -328,6 +328,10 @@ When you change a stored struct, raise `SCHEMA_VERSION` and add the step for the
 - Never commit secret keys. `.env.testnet` holds only public values.
 - For mainnet, use a hardware wallet or a multisig account as admin.
 
+### Handing over admin
+
+Use the two-step flow for every handover: the current admin calls `propose_admin(new_admin)`, then `new_admin` calls `accept_admin()` from the address it will control. Single-step `set_admin(new_admin)` stays for compatibility but rejects the contract address and cannot prove the incoming key works, so a mistyped address loses admin control permanently (#332).
+
 ## Checklist before a mainnet deploy
 
 - [ ] External audit completed and findings resolved

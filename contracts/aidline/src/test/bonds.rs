@@ -722,3 +722,51 @@ fn slashing_preserves_contract_token_accounting_invariant() {
     assert_invariant(0);
     assert_eq!(s.token.balance(&s.client.address), 500);
 }
+
+// ─── #337: PendingWithdrawal bonds cannot be reactivated ────────────────────
+
+#[test]
+fn add_verifier_rejects_a_bond_in_pending_withdrawal() {
+    let s = Setup::new();
+    let v = s.bonded_verifier(1_000, 100);
+    s.client.deregister_verifier(&v, &v);
+    assert!(!s.client.is_verifier(&v));
+    assert_eq!(
+        s.client.get_verifier_bond(&v).unwrap().status,
+        BondStatus::PendingWithdrawal
+    );
+
+    assert_eq!(
+        s.client.try_add_verifier(&s.admin, &v),
+        Err(Ok(Error::BondNotWithdrawable))
+    );
+    assert!(!s.client.is_verifier(&v));
+
+    // Re-bonding is also refused until the existing bond is settled.
+    assert_eq!(
+        s.client.try_register_with_bond(&v, &100),
+        Err(Ok(Error::Unauthorized))
+    );
+}
+
+#[test]
+fn an_active_verifier_cannot_withdraw_a_pending_withdrawal_bond() {
+    let s = Setup::new();
+    s.client.set_bond_withdraw_delay(&DAY);
+    let v = s.bonded_verifier(1_000, 100);
+    s.client.deregister_verifier(&v, &v);
+
+    // Forge the inconsistent state the #337 bug allowed: an active verifier
+    // whose bond is already in PendingWithdrawal.
+    s.env.as_contract(&s.client.address, || {
+        crate::storage::set_verifier(&s.env, &v, true);
+    });
+
+    let now = s.env.ledger().timestamp();
+    s.env.ledger().set_timestamp(now + DAY);
+    assert_eq!(
+        s.client.try_withdraw_bond(&v),
+        Err(Ok(Error::BondNotWithdrawable))
+    );
+    assert_eq!(s.client.get_verifier_bond(&v).unwrap().remaining, 100);
+}

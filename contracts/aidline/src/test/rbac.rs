@@ -204,7 +204,8 @@ fn verifier_manager_can_set_profiles_and_strangers_cannot() {
     let stranger = Address::generate(&s.env);
     let other = String::from_str(&s.env, "ipfs://denied");
     assert_eq!(
-        s.client.try_set_verifier_profile(&stranger, &s.verifier, &other),
+        s.client
+            .try_set_verifier_profile(&stranger, &s.verifier, &other),
         Err(Ok(Error::Unauthorized))
     );
 }
@@ -236,6 +237,8 @@ fn non_zero_platform_fee_requires_a_configured_treasury() {
     s.client.set_treasury(&treasury);
     s.client.set_platform_fee(&100);
     assert_eq!(s.client.platform_fee(), 100);
+}
+
 // ── Privileged-address sanity guards (#342, #343) ───────────────────────────
 #[test]
 fn set_treasury_and_set_slasher_reject_the_contract_address() {

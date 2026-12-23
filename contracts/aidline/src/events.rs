@@ -88,6 +88,9 @@ pub struct CampaignCancelledWithReason {
     pub campaign_id: u64,
     pub caller: Address,
     pub reason_uri: String,
+    /// Unreleased escrow at cancellation time, matching [`CampaignCancelled`]
+    /// so indexers can reconcile both cancellation entry points (#328).
+    pub unreleased_amount: i128,
 }
 
 #[contractevent(topics = ["refunded"], data_format = "single-value")]

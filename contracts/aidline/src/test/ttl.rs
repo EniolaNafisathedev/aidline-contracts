@@ -54,8 +54,11 @@ fn every_persistent_key_is_extended_by_the_call_that_writes_it() {
 
     let bonded = s.bonded_verifier(1_000, 100);
     assert_extended(&s, DataKey::VerifierBond(bonded.clone()));
-    s.client
-        .set_verifier_profile(&bonded, &String::from_str(&s.env, "ipfs://profile"));
+    s.client.set_verifier_profile(
+        &s.admin,
+        &bonded,
+        &String::from_str(&s.env, "ipfs://profile"),
+    );
     assert_extended(&s, DataKey::VerifierProfile(bonded));
 
     let due_id = s.client.create_campaign_with_due_dates(
@@ -273,7 +276,7 @@ fn state_changing_calls_extend_the_instance_entry() {
         ("add_verifier", &|| s.client.add_verifier(&s.admin, &extra)),
         ("set_verifier_profile", &|| {
             s.client
-                .set_verifier_profile(&extra, &String::from_str(&s.env, "ipfs://p"))
+                .set_verifier_profile(&s.admin, &extra, &String::from_str(&s.env, "ipfs://p"))
         }),
         ("remove_verifier", &|| {
             s.client.remove_verifier(&s.admin, &extra)

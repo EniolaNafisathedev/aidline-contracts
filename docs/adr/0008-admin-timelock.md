@@ -14,7 +14,9 @@ Add a queue and execute pattern:
 2. `execute_action(action_id)` (anyone) runs the action once `now >= eta` and no later than `eta + TIMELOCK_GRACE_PERIOD`. After that it fails with `ActionExpired`.
 3. `cancel_action(action_id)` (admin only) removes a queued action and emits `tl_cancel`. Execution emits `tl_exec`.
 
-Queueable actions: `ReassignVerifier`, `SlashVerifier`, `SetBondRequirement`, `SetBondWithdrawDelay`. Each runs the same code as its direct admin entry point.
+Queueable actions: `ReassignVerifier`, `SlashVerifier`, `SetBondRequirement`, `SetBondWithdrawDelay`, `Upgrade`, `SetPlatformFee`, `SetTreasury`, `SetSlasher`. Each runs the same code as its direct admin entry point.
+
+Amendment (#327): the original list only covered verifier and bond rules. Contract upgrades and the platform fee, treasury and slasher setters are equally sensitive, so they were added to `TimelockedAction` with no change to the queue and execute mechanics.
 
 Delay is 2 days and the grace period is 7 days. The delay is long enough for a donor or verifier to notice a queued action and for the admin to cancel a mistaken one.
 

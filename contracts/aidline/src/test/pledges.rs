@@ -215,8 +215,10 @@ fn pledge_pulls_only_unfunded_milestone_delta() {
     let pledger_b = s.donor(1_000);
     let donor = s.donor(300);
     let expiry = s.env.ledger().sequence() + 1_000;
-    s.token.approve(&pledger_a, &s.client.address, &300, &expiry);
-    s.token.approve(&pledger_b, &s.client.address, &300, &expiry);
+    s.token
+        .approve(&pledger_a, &s.client.address, &300, &expiry);
+    s.token
+        .approve(&pledger_b, &s.client.address, &300, &expiry);
     let pid_a = s.client.create_pledge(&pledger_a, &id, &300);
     let pid_b = s.client.create_pledge(&pledger_b, &id, &300);
 

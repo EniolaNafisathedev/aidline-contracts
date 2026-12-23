@@ -198,11 +198,20 @@ fn is_refundable_for_inspects_donor_eligibility_and_exact_amount() {
     let exp_id = s_exp.campaign();
     let exp_donor = s_exp.donor(500);
     s_exp.client.donate(&exp_donor, &exp_id, &500);
-    assert_eq!(s_exp.client.is_refundable_for(&exp_id, &exp_donor), (false, 0));
+    assert_eq!(
+        s_exp.client.is_refundable_for(&exp_id, &exp_donor),
+        (false, 0)
+    );
     s_exp.pass_deadline();
-    assert_eq!(s_exp.client.is_refundable_for(&exp_id, &exp_donor), (true, 500));
+    assert_eq!(
+        s_exp.client.is_refundable_for(&exp_id, &exp_donor),
+        (true, 500)
+    );
     assert_eq!(s_exp.client.refund(&exp_donor, &exp_id), 500);
-    assert_eq!(s_exp.client.is_refundable_for(&exp_id, &exp_donor), (false, 0));
+    assert_eq!(
+        s_exp.client.is_refundable_for(&exp_id, &exp_donor),
+        (false, 0)
+    );
 
     // Overdue milestone campaign includes slashed recovery in estimate
     let s_ov = Setup::new();
@@ -222,8 +231,12 @@ fn is_refundable_for_inspects_donor_eligibility_and_exact_amount() {
     let ov_donor = s_ov.donor(500);
     s_ov.client.donate(&ov_donor, &ov_id, &500);
     s_ov.env.ledger().set_timestamp(now + 11 * DAY);
-    s_ov.client.slash_verifier(&s_ov.admin, &bonded, &ov_id, &100);
-    assert_eq!(s_ov.client.is_refundable_for(&ov_id, &ov_donor), (true, 600));
+    s_ov.client
+        .slash_verifier(&s_ov.admin, &bonded, &ov_id, &100);
+    assert_eq!(
+        s_ov.client.is_refundable_for(&ov_id, &ov_donor),
+        (true, 600)
+    );
     assert_eq!(s_ov.client.refund(&ov_donor, &ov_id), 600);
     assert_eq!(s_ov.client.is_refundable_for(&ov_id, &ov_donor), (false, 0));
 }

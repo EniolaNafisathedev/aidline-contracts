@@ -296,6 +296,9 @@ fn reassign_verifier_cannot_downgrade_a_multisig_campaign() {
     s.client.add_verifier(&s.admin, &v2);
     s.client.add_verifier(&s.admin, &v3);
     let verifiers = vec![&s.env, v1.clone(), v2.clone(), v3.clone()];
+    let milestones = vec![&s.env, 500, 500];
+    let deadline = s.env.ledger().timestamp() + 30 * DAY;
+    let uri = String::from_str(&s.env, "ipfs://multisig-trees");
     let id = s.client.create_multisig_campaign(
         &s.creator,
         &s.beneficiary,
@@ -328,6 +331,9 @@ fn reassign_multisig_verifier_swaps_one_and_preserves_threshold() {
     s.client.add_verifier(&s.admin, &v2);
     s.client.add_verifier(&s.admin, &v3);
     let verifiers = vec![&s.env, v1.clone(), v2.clone(), v3.clone()];
+    let milestones = vec![&s.env, 500, 500];
+    let deadline = s.env.ledger().timestamp() + 30 * DAY;
+    let uri = String::from_str(&s.env, "ipfs://multisig-trees");
     let id = s.client.create_multisig_campaign(
         &s.creator,
         &s.beneficiary,

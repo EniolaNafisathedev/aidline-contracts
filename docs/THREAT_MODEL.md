@@ -49,7 +49,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) first for the roles, storage and lifecyc
 | Pledge allowance revoked to dodge a commitment     | Skipped without reverting, by design. Pledges are supplementary, not guaranteed funding                                    | Accepted       |
 | Storage entry expires on a long campaign           | TTLs are extended on every read and write. A very long campaign may need an off chain keeper                               | Open           |
 | Verifier goes silent and the creator and admin do nothing | Donors holding 50% of the raised amount can cancel after 14 days without progress (`vote_cancel`). Votes are weighted by contribution, so splitting a donation across addresses gains nothing | Mitigated      |
-| Admin key compromised                              | Single address today. Reassigning a verifier, slashing a bond and changing bond rules can be queued behind a 2 day timelock, but the direct admin functions are not gated yet. See [ADR 0008](adr/0008-admin-timelock.md) | Partly open    |
+| Admin key compromised                              | Single address today. Reassigning a verifier, slashing a bond, changing bond rules, upgrading the contract and changing the fee, treasury or slasher can be queued behind a 2 day timelock, but the direct admin functions are not gated yet. See [ADR 0008](adr/0008-admin-timelock.md) | Partly open    |
 | Contract bug                                       | Unit tests, a fuzz target run in CI, and a bounded fuzz session on every pull request                                       | Audit required |
 
 ## Out of scope

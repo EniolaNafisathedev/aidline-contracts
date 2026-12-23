@@ -59,20 +59,20 @@ Every public entry point, grouped by area. [`contracts/aidline/src/lib.rs`](cont
 | --- | --- | --- |
 | `__constructor(admin, token)` | deployer | Sets the admin and the token all campaigns raise in |
 | `grant_role(role, account)`, `revoke_role(role, account)`, `has_role(role, account)` | admin (grant/revoke), anyone (has_role) | Delegates and queries the `VerifierManager` and `Slasher` roles |
-| `set_admin(new_admin)` | admin | Hands admin rights straight to a new address |
+| `set_admin(new_admin)` | admin | Single-step handover kept for compatibility; rejects the contract address. Prefer `propose_admin` + `accept_admin` |
 | `nominate_admin(candidate)`, `propose_admin(new_admin)`, `accept_admin()` | admin, then the candidate | Two step admin handover; `pending_admin()` reports the candidate |
 | `pause()`, `unpause()` | admin | Stops and restarts the state changing entry points |
 | `upgrade(new_wasm_hash)` | admin | Replaces the deployed WASM |
 | `schema_version()`, `migrate()` | anyone (read), admin (migrate) | Reports and upgrades the storage schema |
 | `set_platform_fee(fee_bps)`, `set_treasury(treasury)`, `sweep_dust(to)` | admin | Platform fee, treasury and dust left over after refunds |
 | `add_allowed_token(token)`, `remove_allowed_token(token)`, `is_token_allowed(token)` | admin (change), anyone (read) | Token allowlist used when a campaign is created |
-| `queue_action(action)`, `cancel_action(action_id)`, `execute_action(action_id)`, `queued_action(action_id)` | admin or slasher (queue), admin (cancel), anyone (execute after the delay) | Two day timelock around reassignment, slashing and the bond rules |
-| `add_verifier(caller, verifier)`, `remove_verifier(caller, verifier)` | admin or VerifierManager | Registers or unregisters a verifier without a bond |
+| `queue_action(action)`, `cancel_action(action_id)`, `execute_action(action_id)`, `queued_action(action_id)` | admin or slasher (queue), admin (cancel), anyone (execute after the delay) | Two day timelock around reassignment, slashing, bond rules, upgrades, and platform fee, treasury and slasher changes |
+| `add_verifier(caller, verifier)`, `remove_verifier(caller, verifier)` | admin or VerifierManager | Registers or unregisters a verifier without a bond; rejects a verifier whose bond is still pending withdrawal |
 | `deregister_verifier(caller, verifier)` | verifier, admin or VerifierManager | Starts the bond withdrawal for a verifier |
 | `set_verifier_profile(verifier, profile_uri)` | admin | Sets a verifier's public profile URI |
 | `set_bond_requirement(amount)`, `set_bond_withdraw_delay(delay)` | admin | The bond every verifier must post and how long they wait to withdraw it |
 | `register_with_bond(verifier, bond_amount)` | anyone | Registers as a verifier by posting at least the required bond |
-| `withdraw_bond(verifier)` | verifier | Returns the bond after the delay, once no campaigns are still active |
+| `withdraw_bond(verifier)` | verifier | Returns the bond after the delay, once no campaigns are still active and the verifier is no longer registered |
 | `slash_verifier(caller, verifier, campaign_id, slash_amount)` | the slasher (the admin until `set_slasher` says otherwise) | Slashes a bond into that campaign's escrow for its donors |
 | `set_slasher(slasher)` | admin | Names the address allowed to slash |
 | `reassign_verifier(campaign_id, new_verifier)` | admin | Moves a live campaign to another verifier (at most 2 per campaign) |
