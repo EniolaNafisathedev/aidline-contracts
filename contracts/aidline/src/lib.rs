@@ -45,14 +45,8 @@ pub use types::{
 };
 
 use events::{
-    ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminNominated,
-    AdminProposed, BeneficiaryPaid, BondRequirementUpdated, BondSlashed, BondWithdrawDelayUpdated,
-    BondWithdrawn, CampaignArchived, CampaignCancelled, CampaignCancelledWithReason,
-    CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused,
-    ContractUnpaused, ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased,
-    MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
     ActionCancelled, ActionExecuted, ActionQueued, AdminAccepted, AdminChanged, AdminProposed,
-    AdminTransferCancelled, BeneficiaryPaid, BondRequirementUpdated, BondSlashed,
+    AdminTransferCancelled, BeneficiaryPaid, BeneficiaryUpdated, BondRequirementUpdated, BondSlashed,
     BondWithdrawDelayUpdated, BondWithdrawn, CampaignArchived, CampaignCancelled,
     CampaignCancelledWithReason, CampaignCreated, CampaignExtended, CancelVoteWithdrawn, CancelVoted, ContractPaused, ContractUnpaused,
     ContractUpgraded, Donated, DustSwept, EmergencyAdvanceReleased, MatchingApplied, MetadataUpdated, Migrated, MilestoneApproved, MilestoneBlocked,
@@ -340,12 +334,6 @@ impl Aidline {
         Ok(())
     }
 
-    /// Hands admin control straight to `new_admin` in a single step.
-    ///
-    /// Only the current admin may call this. Prefer [`propose_admin`] followed
-    /// by [`accept_admin`] so the incoming admin proves control of the key
-    /// before the handover lands (#332). Emits [`AdminChanged`].
-    ///
     /// # Errors
     /// - [`Error::Unauthorized`]: caller is not the current admin, or
     ///   `new_admin` is the contract address itself, which can never sign.
@@ -377,17 +365,6 @@ impl Aidline {
     /// Delegates directly to [`propose_admin`] and emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn nominate_admin(env: Env, candidate: Address) {
-        let current_admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
-        current_admin.require_auth();
-        storage::bump_instance(&env);
-        storage::set_pending_admin(&env, &candidate);
-        AdminNominated {
-            current_admin,
-            pending_admin: candidate,
-        }
-        .publish(&env);
     /// - [`Error::Unauthorized`]: caller is not the current admin, or
     ///   `candidate` is the contract address itself.
     /// - [`Error::InvalidAmount`]: `candidate` is already the current admin.
@@ -402,9 +379,6 @@ impl Aidline {
     /// any existing pending proposal. Emits [`AdminProposed`].
     ///
     /// # Errors
-    /// - [`Error::Unauthorized`]: caller is not the current admin.
-    pub fn propose_admin(env: Env, new_admin: Address) {
-        let current_admin = storage::admin(&env).unwrap_or_else(|err| env.panic_with_error(err));
     /// - [`Error::Unauthorized`]: caller is not the current admin, or
     ///   `new_admin` is the contract address itself.
     /// - [`Error::InvalidAmount`]: `new_admin` is already the current admin.
@@ -3542,6 +3516,51 @@ impl Aidline {
         Ok(())
     }
 
+    /// Replaces the primary beneficiary of an active campaign (e.g. when a
+    /// beneficiary wallet is compromised or loses its signing keys).
+    fn update_beneficiary_impl(
+        env: &Env,
+        campaign_id: u64,
+        new_beneficiary: Address,
+    ) -> Result<(), Error> {
+        let mut campaign = storage::campaign(env, campaign_id)?;
+        if campaign.status != CampaignStatus::Active {
+            return Err(Error::CampaignNotActive);
+        }
+        if new_beneficiary == env.current_contract_address() {
+            return Err(Error::Unauthorized);
+        }
+        if campaign.verifiers.contains(&new_beneficiary) {
+            return Err(Error::ConflictOfInterest);
+        }
+
+        let old_beneficiary = campaign.beneficiary.clone();
+        if let Some(list) = storage::beneficiaries(env, campaign_id) {
+            let mut updated = Vec::new(env);
+            for mut b in list.iter() {
+                if b.to == old_beneficiary {
+                    b.to = new_beneficiary.clone();
+                } else if b.to == new_beneficiary {
+                    return Err(Error::InvalidBeneficiaries);
+                }
+                updated.push_back(b);
+            }
+            storage::set_beneficiaries(env, campaign_id, &updated);
+        }
+
+        campaign.beneficiary = new_beneficiary.clone();
+        storage::save_campaign(env, &campaign);
+
+        BeneficiaryUpdated {
+            campaign_id,
+            old_beneficiary,
+            new_beneficiary,
+        }
+        .publish(env);
+
+        Ok(())
+    }
+
     /// Replaces exactly one verifier inside a multisig campaign's verifier
     /// set while preserving the threshold (#345).
     ///
@@ -3577,8 +3596,8 @@ impl Aidline {
         old_verifier: Address,
         new_verifier: Address,
     ) -> Result<(), Error> {
-        let mut campaign = storage::campaign(env, campaign_id)?;
-        Self::ensure_open(env, &campaign)?;
+        let mut campaign = storage::campaign(&env, campaign_id)?;
+        Self::ensure_open(&env, &campaign)?;
         if campaign.verifier_reassignments >= MAX_VERIFIER_REASSIGNMENTS {
             return Err(Error::MaxVerifierReassignmentsExceeded);
         }
@@ -3592,15 +3611,15 @@ impl Aidline {
             return Err(Error::VerifierCannotBeBeneficiary);
         }
         if new_verifier == env.current_contract_address()
-            || !storage::is_verifier(env, &new_verifier)
+            || !storage::is_verifier(&env, &new_verifier)
         {
             return Err(Error::NotVerifier);
         }
         if new_verifier == campaign.creator {
             return Err(Error::ConflictOfInterest);
         }
-        Self::close_verifier_assignments(env, &campaign.verifiers);
-        let mut swapped = Vec::new(env);
+        Self::close_verifier_assignments(&env, &campaign.verifiers);
+        let mut swapped = Vec::new(&env);
         for who in campaign.verifiers.iter() {
             if who == old_verifier {
                 swapped.push_back(new_verifier.clone());
@@ -3611,15 +3630,15 @@ impl Aidline {
         campaign.verifier = new_verifier.clone();
         campaign.verifiers = swapped;
         campaign.verifier_reassignments += 1;
-        storage::save_campaign(env, &campaign);
-        Self::open_verifier_assignments(env, &campaign.verifiers);
-        Self::bump_verifier(env, &new_verifier, |stats| stats.campaigns_assigned += 1);
+        storage::save_campaign(&env, &campaign);
+        Self::open_verifier_assignments(&env, &campaign.verifiers);
+        Self::bump_verifier(&env, &new_verifier, |stats| stats.campaigns_assigned += 1);
         VerifierReassigned {
             campaign_id,
             old_verifier,
             new_verifier,
         }
-        .publish(env);
+        .publish(&env);
         Ok(())
     }
     // ─── Timelock (issue #113) ────────────────────────────────────────────────
@@ -3737,6 +3756,9 @@ impl Aidline {
             }
             TimelockedAction::SetSlasher(slasher) => {
                 Self::set_slasher_impl(&env, slasher)?;
+            }
+            TimelockedAction::UpdateBeneficiary(campaign_id, new_beneficiary) => {
+                Self::update_beneficiary_impl(&env, campaign_id, new_beneficiary)?;
             }
         }
 

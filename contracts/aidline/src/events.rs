@@ -165,6 +165,15 @@ pub struct VerifierReassigned {
     pub new_verifier: Address,
 }
 
+/// Emitted when a campaign's beneficiary is updated via timelocked recovery.
+#[contractevent(topics = ["ben_upd"], data_format = "vec")]
+pub struct BeneficiaryUpdated {
+    #[topic]
+    pub campaign_id: u64,
+    pub old_beneficiary: Address,
+    pub new_beneficiary: Address,
+}
+
 // ─── Issue #27: Sponsor matching pools ────────────────────────────────────────
 
 #[contractevent(topics = ["sp_depos"], data_format = "vec")]

@@ -231,3 +231,89 @@ fn non_admin_cannot_queue_privileged_config_changes() {
         );
     }
 }
+
+#[test]
+fn queued_update_beneficiary_pays_new_address_and_emits_event() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let donor = s.donor(1_000);
+    s.client.donate(&donor, &id, &1_000);
+
+    // Approve milestone 0: pays original beneficiary (600).
+    let proof = String::from_str(&s.env, "https://proof.example/0");
+    s.client.approve_milestone(&id, &proof);
+    assert_eq!(s.token.balance(&s.beneficiary), 600);
+
+    // Queue and execute beneficiary recovery.
+    let new_beneficiary = Address::generate(&s.env);
+    let action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::UpdateBeneficiary(id, new_beneficiary.clone()),
+    );
+    let now = s.env.ledger().timestamp();
+    s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
+    s.client.execute_action(&action);
+
+    assert_eq!(s.client.get_campaign(&id).beneficiary, new_beneficiary);
+    let events = s.env.events().all().filter_by_contract(&s.client.address);
+    let expected_topic = soroban_sdk::symbol_short!("ben_upd");
+    assert!(
+        events.events().iter().any(|ev| {
+            let soroban_sdk::xdr::ContractEventBody::V0(body) = &ev.body;
+            !body.topics.is_empty()
+                && soroban_sdk::Symbol::try_from_val(&s.env, &body.topics[0])
+                    == Ok(expected_topic.clone())
+        }),
+        "BeneficiaryUpdated event not emitted"
+    );
+
+    // Approve milestone 1: pays new beneficiary (400), old beneficiary unchanged.
+    let proof1 = String::from_str(&s.env, "https://proof.example/1");
+    s.client.approve_milestone(&id, &proof1);
+    assert_eq!(s.token.balance(&new_beneficiary), 400);
+    assert_eq!(s.token.balance(&s.beneficiary), 600);
+}
+
+#[test]
+fn queued_update_beneficiary_rejects_conflict_of_interest_and_inactive_campaign() {
+    let s = Setup::new();
+    let id = s.campaign();
+
+    // Conflict of interest: verifier cannot become beneficiary.
+    let coi_action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::UpdateBeneficiary(id, s.verifier.clone()),
+    );
+    let now = s.env.ledger().timestamp();
+    s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
+    assert_eq!(
+        s.client.try_execute_action(&coi_action),
+        Err(Ok(Error::ConflictOfInterest))
+    );
+
+    // Contract address cannot become beneficiary.
+    let contract_action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::UpdateBeneficiary(id, s.client.address.clone()),
+    );
+    let now = s.env.ledger().timestamp();
+    s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
+    assert_eq!(
+        s.client.try_execute_action(&contract_action),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    // Inactive (cancelled) campaign cannot update beneficiary.
+    let new_beneficiary = Address::generate(&s.env);
+    let inactive_action = s.client.queue_action(
+        &s.admin,
+        &TimelockedAction::UpdateBeneficiary(id, new_beneficiary),
+    );
+    s.client.cancel_campaign(&s.creator, &id);
+    let now = s.env.ledger().timestamp();
+    s.env.ledger().set_timestamp(now + TIMELOCK_DELAY);
+    assert_eq!(
+        s.client.try_execute_action(&inactive_action),
+        Err(Ok(Error::CampaignNotActive))
+    );
+}

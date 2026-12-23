@@ -230,6 +230,8 @@ pub enum TimelockedAction {
     SetTreasury(Address),
     /// `set_slasher(slasher)`
     SetSlasher(Address),
+    /// `update_beneficiary(campaign_id, new_beneficiary)`
+    UpdateBeneficiary(u64, Address),
 }
 
 /// An action waiting in the timelock queue.
