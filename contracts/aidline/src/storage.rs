@@ -334,6 +334,15 @@ pub fn bump_campaign_ttl(env: &Env, id: u64) -> Result<(), Error> {
     ] {
         bump_if_present(env, &key);
     }
+    if let Some(pledge_ids) = env
+        .storage()
+        .persistent()
+        .get::<_, Vec<u64>>(&DataKey::CampaignPledges(id))
+    {
+        for pid in pledge_ids.iter() {
+            bump_if_present(env, &DataKey::Pledge(pid));
+        }
+    }
     Ok(())
 }
 

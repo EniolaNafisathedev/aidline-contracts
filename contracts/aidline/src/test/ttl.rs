@@ -547,3 +547,24 @@ fn reading_slashed_recovery_and_stretch_count_extends_persistent_ttl() {
     assert_extended(&s, slashed_key);
     assert_extended(&s, stretch_key);
 }
+
+#[test]
+fn bump_campaign_ttl_extends_individual_pledge_ttls() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let donor = s.donor(500);
+    let expiry = s.env.ledger().sequence() + ledgers(200);
+    s.token.approve(&donor, &s.client.address, &200, &expiry);
+
+    let pid = s.client.create_pledge(&donor, &id, &200);
+    let pledge_key = DataKey::Pledge(pid);
+    let before = ttl(&s, &pledge_key);
+
+    s.env
+        .ledger()
+        .set_sequence_number(s.env.ledger().sequence() + ledgers(100));
+    assert!(ttl(&s, &pledge_key) < before);
+
+    s.client.bump_campaign_ttl(&id);
+    assert_extended(&s, pledge_key);
+}
