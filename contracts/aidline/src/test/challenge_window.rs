@@ -66,6 +66,28 @@ fn funds_move_only_when_the_proposal_is_finalized_after_the_window() {
 }
 
 #[test]
+fn finalization_fails_if_campaign_verifier_was_removed() {
+    let s = Setup::new();
+    let id = funded(&s, WINDOW);
+    s.client.approve_milestone(&id, &s.proof());
+    s.client.remove_verifier(&s.admin, &s.verifier);
+    jump(&s, WINDOW);
+    assert_eq!(s.client.try_finalize_milestone(&id), Err(Ok(Error::NotVerifier)));
+}
+
+#[test]
+fn block_quorum_uses_raised_total_at_proposal_time() {
+    let s = Setup::new();
+    let id = funded(&s, WINDOW);
+    s.client.approve_milestone(&id, &s.proof());
+    let blocker = s.donor(300);
+    s.client.donate(&blocker, &id, &300);
+    let later = s.donor(1_000);
+    s.client.donate(&later, &id, &1_000);
+    assert!(s.client.block_milestone(&blocker, &id));
+}
+
+#[test]
 fn approve_milestone_cannot_bypass_the_window_or_stack_proposals() {
     let s = Setup::new();
     let id = funded(&s, WINDOW);

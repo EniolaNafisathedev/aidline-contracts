@@ -204,6 +204,8 @@ pub struct PendingApproval {
     pub ready_at: u64,
     /// Contribution weight of the donors who have voted to block it.
     pub block_weight: i128,
+    /// Campaign amount raised when this proposal entered its challenge window.
+    pub raised_snapshot: i128,
     /// Distinguishes this proposal's donor votes from an earlier, blocked one.
     pub nonce: u32,
 }
@@ -374,6 +376,7 @@ pub enum DataKey {
     // Issue #113: timelock queue
     NextActionId,
     QueuedAction(u64),
+    TimelockEnforced,
     // Issue #120: number of stretch milestones at the end of a campaign's milestone list
     StretchCount(u64),
     // Slashed verifier bonds awaiting pro-rata refund to donors

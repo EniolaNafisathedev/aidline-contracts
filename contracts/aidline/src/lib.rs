@@ -672,6 +672,7 @@ impl Aidline {
     pub fn set_bond_requirement(env: Env, amount: i128) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
+        if storage::is_timelock_enforced(&env) { return Err(Error::Unauthorized); }
         storage::bump_instance(&env);
         Self::set_bond_requirement_impl(&env, amount)
     }
@@ -703,6 +704,7 @@ impl Aidline {
     pub fn set_bond_withdraw_delay(env: Env, delay: u64) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
+        if storage::is_timelock_enforced(&env) { return Err(Error::Unauthorized); }
         storage::bump_instance(&env);
         Self::set_bond_withdraw_delay_impl(&env, delay)
     }
@@ -939,6 +941,7 @@ impl Aidline {
     ) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         caller.require_auth();
+        if storage::is_timelock_enforced(&env) { return Err(Error::Unauthorized); }
         if caller != storage::slasher(&env)? && !storage::has_role(&env, Role::Slasher, &caller) {
             return Err(Error::Unauthorized);
         }
@@ -1670,6 +1673,9 @@ impl Aidline {
             return Err(Error::Paused);
         }
         let campaign = storage::campaign(&env, campaign_id)?;
+        if campaign.verifiers.iter().any(|verifier| !storage::is_verifier(&env, &verifier)) {
+            return Err(Error::NotVerifier);
+        }
         let pending = storage::pending_approval(&env, campaign_id).ok_or(Error::NoProposal)?;
         if env.ledger().timestamp() < pending.ready_at {
             return Err(Error::WindowNotElapsed);
@@ -1736,8 +1742,8 @@ impl Aidline {
                 .block_weight
                 .checked_mul(BPS_DENOM)
                 .ok_or(Error::InvalidAmount)?;
-            let rhs = campaign
-                .raised
+            let rhs = pending
+                .raised_snapshot
                 .checked_mul(BLOCK_QUORUM_BPS)
                 .ok_or(Error::InvalidAmount)?;
             if lhs >= rhs {
@@ -2918,6 +2924,7 @@ impl Aidline {
                     proposed_at: now,
                     ready_at,
                     block_weight: 0,
+                    raised_snapshot: campaign.raised,
                     nonce: storage::next_proposal_nonce(env, campaign_id),
                 },
             );
@@ -3397,6 +3404,7 @@ impl Aidline {
     ) -> Result<(), Error> {
         Self::ensure_current_schema(&env)?;
         storage::admin(&env)?.require_auth();
+        if storage::is_timelock_enforced(&env) { return Err(Error::Unauthorized); }
         Self::reassign_verifier_impl(env, campaign_id, new_verifier)
     }
 
@@ -3544,6 +3552,14 @@ impl Aidline {
     }
     // ─── Timelock (issue #113) ────────────────────────────────────────────────
 
+    /// Permanently requires sensitive admin changes to pass through the timelock.
+    pub fn enable_timelock(env: Env) -> Result<(), Error> {
+        Self::ensure_current_schema(&env)?;
+        storage::admin(&env)?.require_auth();
+        storage::set_timelock_enforced(&env, true);
+        Ok(())
+    }
+
     /// Queues a sensitive admin `action` and returns its id.
     ///
     /// Only the admin may call this, except that queueing a slash needs the
@@ -3557,11 +3573,21 @@ impl Aidline {
         // slasher OR a Role::Slasher holder for slash actions, and the admin
         // OR a Role::Admin holder for every other timelocked action.
         match &action {
-            TimelockedAction::SlashVerifier(..) => {
+            TimelockedAction::SlashVerifier(_, campaign_id, slash_amount) => {
                 let slasher = storage::slasher(&env)?;
                 if caller != slasher && !storage::has_role(&env, Role::Slasher, &caller) {
                     return Err(Error::Unauthorized);
                 }
+                if *slash_amount <= 0 { return Err(Error::InvalidAmount); }
+                storage::campaign(&env, *campaign_id)?;
+            }
+            TimelockedAction::SetBondRequirement(amount) if *amount < 0 => return Err(Error::InvalidAmount),
+            TimelockedAction::SetBondWithdrawDelay(delay) if *delay > MAX_BOND_WITHDRAW_DELAY => return Err(Error::InvalidAmount),
+            TimelockedAction::ReassignVerifier(campaign_id, verifier) => {
+                let admin = storage::admin(&env)?;
+                if caller != admin && !storage::has_role(&env, Role::Admin, &caller) { return Err(Error::Unauthorized); }
+                storage::campaign(&env, *campaign_id)?;
+                if !storage::is_verifier(&env, verifier) { return Err(Error::NotVerifier); }
             }
             _ => {
                 let admin = storage::admin(&env)?;

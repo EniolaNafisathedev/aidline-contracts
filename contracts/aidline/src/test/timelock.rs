@@ -38,6 +38,29 @@ fn queued_action_waits_for_the_delay_then_runs() {
 }
 
 #[test]
+fn invalid_parameters_are_rejected_when_queued() {
+    let s = Setup::new();
+    assert_eq!(s.client.try_queue_action(&s.admin, &TimelockedAction::SetBondRequirement(-5)), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(s.client.try_queue_action(&s.admin, &TimelockedAction::SetBondWithdrawDelay(91 * DAY)), Err(Ok(Error::InvalidAmount)));
+    assert_eq!(s.client.try_queue_action(&s.admin, &TimelockedAction::SlashVerifier(s.verifier.clone(), 0, 0)), Err(Ok(Error::InvalidAmount)));
+    assert!(s.client.try_queue_action(&s.admin, &TimelockedAction::ReassignVerifier(999, s.verifier.clone())).is_err());
+}
+
+#[test]
+fn enforcement_blocks_direct_sensitive_calls_but_queued_calls_work() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let replacement = Address::generate(&s.env);
+    s.client.add_verifier(&s.admin, &replacement);
+    s.client.enable_timelock();
+    assert_eq!(s.client.try_reassign_verifier(&id, &replacement), Err(Ok(Error::Unauthorized)));
+    let action = s.client.queue_action(&s.admin, &TimelockedAction::ReassignVerifier(id, replacement.clone()));
+    s.env.ledger().set_timestamp(s.env.ledger().timestamp() + TIMELOCK_DELAY);
+    s.client.execute_action(&action);
+    assert_eq!(s.client.get_campaign(&id).verifier, replacement);
+}
+
+#[test]
 fn queued_action_expires_after_the_grace_period() {
     let s = Setup::new();
     let id = s
