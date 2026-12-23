@@ -465,7 +465,11 @@ pub fn add_contribution(env: &Env, id: u64, donor: &Address, delta: i128) {
 
 pub fn unmatched_donation(env: &Env, id: u64, donor: &Address) -> i128 {
     let key = DataKey::UnmatchedDonation(id, donor.clone());
-    env.storage().persistent().get(&key).unwrap_or(0)
+    let amount: Option<i128> = env.storage().persistent().get(&key);
+    if amount.is_some_and(|a| a > 0) {
+        bump(env, &key);
+    }
+    amount.unwrap_or(0)
 }
 
 pub fn set_unmatched_donation(env: &Env, id: u64, donor: &Address, amount: i128) {
@@ -480,7 +484,11 @@ pub fn set_unmatched_donation(env: &Env, id: u64, donor: &Address, amount: i128)
 
 pub fn stretch_count(env: &Env, id: u64) -> u32 {
     let key = DataKey::StretchCount(id);
-    env.storage().persistent().get(&key).unwrap_or(0)
+    let count: Option<u32> = env.storage().persistent().get(&key);
+    if count.is_some_and(|c| c > 0) {
+        bump(env, &key);
+    }
+    count.unwrap_or(0)
 }
 
 pub fn set_stretch_count(env: &Env, id: u64, count: u32) {
@@ -522,7 +530,11 @@ pub fn remove_queued_action(env: &Env, id: u64) {
 
 pub fn slashed_recovery(env: &Env, id: u64) -> i128 {
     let key = DataKey::SlashedRecovery(id);
-    env.storage().persistent().get(&key).unwrap_or(0)
+    let amount: Option<i128> = env.storage().persistent().get(&key);
+    if amount.is_some_and(|a| a > 0) {
+        bump(env, &key);
+    }
+    amount.unwrap_or(0)
 }
 
 pub fn set_slashed_recovery(env: &Env, id: u64, amount: i128) {
@@ -537,7 +549,11 @@ pub fn set_slashed_recovery(env: &Env, id: u64, amount: i128) {
 
 pub fn total_refunded(env: &Env, id: u64) -> i128 {
     let key = DataKey::TotalRefunded(id);
-    env.storage().persistent().get(&key).unwrap_or(0)
+    let amount: Option<i128> = env.storage().persistent().get(&key);
+    if amount.is_some_and(|a| a > 0) {
+        bump(env, &key);
+    }
+    amount.unwrap_or(0)
 }
 
 pub fn set_total_refunded(env: &Env, id: u64, amount: i128) {

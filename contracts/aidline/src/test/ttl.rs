@@ -514,3 +514,36 @@ fn ttl_constants_match_protocol_thresholds_and_avoid_premature_bumps() {
     s.client.get_campaign(&id);
     assert_eq!(ttl(&s, &campaign_key), PERSISTENT_BUMP);
 }
+
+#[test]
+fn reading_slashed_recovery_and_stretch_count_extends_persistent_ttl() {
+    let s = Setup::new();
+    let v = s.bonded_verifier(1_000, 500);
+    let id = s.client.create_campaign_with_stretch(
+        &s.creator,
+        &s.beneficiary,
+        &v,
+        &s.token.address,
+        &CampaignKind::DisasterRelief,
+        &s.uri(),
+        &(s.env.ledger().timestamp() + 200 * DAY),
+        &soroban_sdk::vec![&s.env, 1_000],
+        &soroban_sdk::vec![&s.env, 500],
+    );
+    let donor = s.donor(500);
+    s.client.donate(&donor, &id, &500);
+    s.client.slash_verifier(&s.admin, &v, &id, &200);
+
+    let slashed_key = DataKey::SlashedRecovery(id);
+    let stretch_key = DataKey::StretchCount(id);
+
+    // Advance past the persistent threshold (60 days) so reads trigger TTL renewal.
+    s.env
+        .ledger()
+        .set_sequence_number(s.env.ledger().sequence() + ledgers(70));
+
+    assert_eq!(s.client.slashed_recovery(&id), 200);
+    assert_eq!(s.client.stretch_milestone_count(&id), 1);
+    assert_extended(&s, slashed_key);
+    assert_extended(&s, stretch_key);
+}
