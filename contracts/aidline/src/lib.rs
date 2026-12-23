@@ -2637,6 +2637,15 @@ impl Aidline {
         pledge.active = false;
         storage::save_pledge(&env, &pledge);
 
+        let pledge_ids = storage::campaign_pledges(&env, pledge.campaign_id);
+        let mut remaining = Vec::new(&env);
+        for id in pledge_ids.iter() {
+            if id != pledge_id {
+                remaining.push_back(id);
+            }
+        }
+        storage::save_campaign_pledges(&env, pledge.campaign_id, &remaining);
+
         PledgeCancelled {
             pledge_id,
             campaign_id: pledge.campaign_id,

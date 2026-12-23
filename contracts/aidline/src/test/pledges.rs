@@ -616,3 +616,39 @@ fn multi_pledge_pull_settles_proportionally_with_id_iteration() {
     assert_eq!(s.token.balance(&s.beneficiary), 300);
     assert_eq!(s.client.get_campaign(&id).raised, 300);
 }
+
+#[test]
+fn cancel_pledge_prunes_id_from_campaign_pledges() {
+    let s = Setup::new();
+    let id = s.campaign();
+    let expiry = s.env.ledger().sequence() + 1_000;
+
+    let d0 = s.donor(500);
+    let d1 = s.donor(500);
+    let d2 = s.donor(500);
+    s.token.approve(&d0, &s.client.address, &100, &expiry);
+    s.token.approve(&d1, &s.client.address, &100, &expiry);
+    s.token.approve(&d2, &s.client.address, &100, &expiry);
+
+    let pid0 = s.client.create_pledge(&d0, &id, &100);
+    let pid1 = s.client.create_pledge(&d1, &id, &100);
+    let pid2 = s.client.create_pledge(&d2, &id, &100);
+
+    s.client.cancel_pledge(&d1, &pid1);
+
+    let stored_ids: soroban_sdk::Vec<u64> = s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .persistent()
+            .get(&crate::types::DataKey::CampaignPledges(id))
+            .unwrap()
+    });
+    assert_eq!(stored_ids.len(), 2);
+    assert_eq!(stored_ids.get(0), Some(pid0));
+    assert_eq!(stored_ids.get(1), Some(pid2));
+
+    let active = s.client.get_active_pledges_for_campaign(&id);
+    assert_eq!(active.len(), 2);
+    assert_eq!(active.get(0).unwrap().id, pid0);
+    assert_eq!(active.get(1).unwrap().id, pid2);
+}
